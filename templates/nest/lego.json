@@ -1,0 +1,39 @@
+{
+  "manifestVersion": "1",
+  "id": "{{ID}}",
+  "version": "0.1.0",
+  "contract": "1.0",
+  "title": "{{TITLE}}",
+  "description": "{{DESCRIPTION}}",
+  "kind": "other",
+  "command": ["node", "dist/main.js"],
+  "build": {
+    "command": ["npm", "install"],
+    "then": ["npm", "run", "build"],
+    "produces": "dist/"
+  },
+
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "description": "{{DESCRIPTION}}",
+      "idempotent": false,
+      "exampleInput": {}
+    }
+  },
+  "kindConsumes": [],
+  "kindProduces": [],
+  "effects": {
+    "reads": [],
+    "writes": ["fs:dist/**"],
+    "destructive": false
+  },
+  "limits": {
+    "timeoutMs": 30000,
+    "maxInputBytes": 1048576,
+    "maxOutputBytes": 16777216
+  },
+  "author": "",
+  "license": "MIT"
+}

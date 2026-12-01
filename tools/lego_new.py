@@ -39,9 +39,13 @@ def main() -> int:
     ap.add_argument("--id", required=True, help="module id, e.g. vendor.module")
     ap.add_argument("--title", required=True, help="human-readable name")
     ap.add_argument("--description", default="", help="one or two sentences")
-    ap.add_argument("--lang", choices=("python", "node"), default="python")
+    ap.add_argument("--lang", choices=("nest", "node", "python"), default="nest",
+                    help="nest = NestJS (default), node = plain Node, python")
     ap.add_argument("--no-check", action="store_true",
                     help="skip the conformance run after scaffolding")
+    ap.add_argument("--build", action="store_true",
+                    help="run the module's declared build (npm install && build) "
+                         "before checking; required for --lang nest")
     args = ap.parse_args()
 
     if not ID_RE.match(args.id):
@@ -63,6 +67,8 @@ def main() -> int:
         "ID": args.id,
         "TITLE": args.title,
         "DESCRIPTION": args.description or args.title,
+        # npm package names are lowercase and dash-separated, not dotted.
+        "NPM_NAME": args.id.replace(".", "-").lower(),
     }
 
     for dirpath, _, filenames in os.walk(template):
@@ -76,10 +82,41 @@ def main() -> int:
             with open(os.path.join(target_dir, name), "w", encoding="utf-8") as f:
                 f.write(content)
 
-    main_file = "src/main.py" if args.lang == "python" else "src/main.js"
+    main_file = {"python": "src/main.py", "node": "src/main.js", "nest": "src/main.ts"}[args.lang]
     os.chmod(os.path.join(dest, main_file), 0o755)
 
     print(f"lego_new: created {args.id} at {dest} ({args.lang})")
+
+    # A compiled module cannot be checked until it is built. Say so plainly
+    # rather than reporting a conformance failure the user cannot act on.
+    build = {}
+    manifest_path = os.path.join(dest, "lego.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            build = json.load(f).get("build") or {}
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    if build and not args.build:
+        steps = " && ".join(
+            " ".join(step) for step in [build["command"]] + (
+                [build["then"]] if build.get("then") else [])
+        )
+        print(f"lego_new: this module is compiled. Before it can run:")
+        print(f"    cd {dest} && {steps}")
+        print(f"  then: python3 {os.path.join(ROOT, 'tools', 'lego_conform.py')} {dest}")
+        print(f"  or re-run with --build to do it now.")
+        return 0
+
+    if build and args.build:
+        for step in [build["command"]] + ([build["then"]] if build.get("then") else []):
+            print(f"lego_new: running {(' '.join(step))}")
+            proc = subprocess.run(step, cwd=dest, capture_output=True, text=True)
+            if proc.returncode != 0:
+                print(proc.stdout[-2000:], file=sys.stderr)
+                print(proc.stderr[-2000:], file=sys.stderr)
+                print(f"lego_new: build failed at {(' '.join(step))}", file=sys.stderr)
+                return 1
 
     if not args.no_check:
         proc = subprocess.run(

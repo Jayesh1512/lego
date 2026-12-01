@@ -66,6 +66,30 @@ known to an app except what is in this file plus the contract.
 `argv` semantics. This is deliberate: it removes an entire class of injection
 problems and makes the module runnable on any OS without a shell.
 
+### Build
+
+A compiled module cannot run from a fresh clone until it is built. `build` declares
+how, so an app (or a human) knows what `install` means for this module:
+
+```json
+"build": {
+  "command": ["npm", "install"],
+  "then": ["npm", "run", "build"],
+  "produces": "dist/"
+}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `command` | yes | Argv to install dependencies. |
+| `then` | no | Argv to compile, run after `command`. |
+| `produces` | no | Path created by the build. `command` should point into it. |
+
+Omit `build` entirely for an interpreted module (Python, plain Node): such a module
+runs directly from a clone, which is what makes it the cheaper default. A module
+that declares `build` must also declare `fs:` writes for the paths it creates, since
+building writes to disk.
+
 ### Ops
 
 ```json

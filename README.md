@@ -28,22 +28,27 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `spec/MANIFEST.md` | The `lego.json` manifest every module ships. |
 | `tools/lego_conform.py` | Conformance validator. Stdlib only. |
 | `tools/lego_new.py` | Scaffold a new module from a template. |
-| `templates/python/`, `templates/node/` | Starting points, correct by construction. |
+| `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
 | `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
 
 ## Quick start
 
-Write a module:
+Write a module. NestJS is the default for the Node family:
 
 ```bash
+# NestJS (default). Compiled, so it needs --build once.
 python3 tools/lego_new.py ~/code/my-module \
   --id acme.report --title "Report Builder" \
-  --description "Builds a report from facts."
+  --description "Builds a report from facts." --build
 
-# node instead of python:
-python3 tools/lego_new.py ~/code/my-module --id acme.report \
-  --title "Report Builder" --lang node
+# plain Node: no build step, 3.5x cheaper per call
+python3 tools/lego_new.py ~/code/my-module \
+  --id acme.report --title "Report Builder" --lang node
+
+# Python
+python3 tools/lego_new.py ~/code/my-module \
+  --id acme.report --title "Report Builder" --lang python
 ```
 
 The scaffolder runs the validator on what it just wrote, so you start from green.
@@ -196,6 +201,43 @@ const req = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 The validator sends a 256 KiB request to catch exactly this — the bug is invisible
 to any small-payload test, which is why it is in the suite.
 
+## NestJS is the default, and it is not free
+
+`--lang nest` is the default for the Node family. A NestJS module bootstraps a real
+DI container per call, so a service you write as a module can be promoted into a
+long-lived Nest server without a rewrite. The container is the point.
+
+The cost, measured on the same trivial work:
+
+| Implementation | Per call | `node_modules` | Build step | Runs from a bare clone |
+|---|---|---|---|---|
+| NestJS standalone | **~130 ms** | 17 MB | `npm run build` | no |
+| plain Node | 40 ms | none | none | yes |
+| Bun | 15 ms | none | none | yes |
+| Python | 30 ms | none | none | yes |
+
+That fixed overhead only hurts in proportion to how much work the module does:
+
+| The module's own work | NestJS overhead | Total |
+|---|---|---|
+| 10 ms (a transform) | +90 ms | **~10x slower** |
+| 1 s (a network call) | +90 ms | 9% slower |
+| 5 s (an LLM call) | +90 ms | 2% slower |
+
+Heavy modules — LLM calls, crawls, enrichment — pay almost nothing. A 20-step graph
+of trivial transforms goes from 0.8 s to 2.6 s of pure spawn overhead. Choose per
+module, not out of habit: `--lang node` exists for the cheap, frequent ones.
+
+Because a compiled module cannot run from a fresh clone, its manifest declares how
+to build it (see `spec/MANIFEST.md` § Build):
+
+```json
+"build": { "command": ["npm", "install"], "then": ["npm", "run", "build"], "produces": "dist/" }
+```
+
+`lego_new.py --build` runs it for you, then verifies conformance. Details and the
+full rationale: `templates/nest/README.md`.
+
 ## Runtimes are interchangeable
 
 `command` is the only runtime-specific field in a manifest. Everything else — the
@@ -248,9 +290,10 @@ Built and verified:
 
 - contract + manifest spec
 - conformance validator (stdlib only, ~40 checks)
-- Python and Node templates
+- Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
-- 18-test suite with negative fixtures
+- NestJS module template, scaffold-verified end to end
+- 24-test suite with negative fixtures
 
 Deliberately not built yet:
 

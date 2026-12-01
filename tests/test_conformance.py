@@ -168,6 +168,42 @@ class Scaffolder(unittest.TestCase):
         proc = self._invoke(dest, "t.node", lang="node")
         self.assertEqual(json.loads(proc.stdout)["status"], "ok")
 
+    def test_nest_is_the_default_language(self):
+        dest = os.path.join(self.tmp, "default")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"), dest,
+             "--id", "t.default", "--title", "Default", "--no-check"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(os.path.join(dest, "lego.json")) as f:
+            m = json.load(f)
+        self.assertEqual(m["command"], ["node", "dist/main.js"])
+        self.assertIn("build", m, "a compiled module must declare how to build it")
+        self.assertTrue(os.path.isfile(os.path.join(dest, "src/main.ts")))
+        self.assertTrue(os.path.isfile(os.path.join(dest, "tsconfig.json")))
+
+    def test_nest_scaffold_explains_the_build_step(self):
+        """An unbuilt compiled module must not be reported as non-conforming."""
+        dest = os.path.join(self.tmp, "nest-unbuilt")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"), dest,
+             "--id", "t.nest", "--title", "Nest", "--lang", "nest"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("npm install", proc.stdout)
+        self.assertNotIn("FAILED conformance", proc.stdout + proc.stderr)
+
+    def test_nest_template_manifest_is_valid_shape(self):
+        with open(os.path.join(ROOT, "templates/nest/lego.json")) as f:
+            m = json.load(f)
+        self.assertEqual(m["contract"], "1.0")
+        self.assertEqual(m["command"][0], "node")
+        self.assertIn("build", m)
+        self.assertIn("fs:dist/**", m["effects"]["writes"],
+                      "building writes to dist/ and must be declared")
+
     def test_rejects_bad_module_id(self):
         proc = subprocess.run(
             [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"),
