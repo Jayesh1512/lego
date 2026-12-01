@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "echo output",
+  "type": "object",
+  "required": ["echoed", "keys"],
+  "properties": {
+    "echoed": { "type": "object" },
+    "keys": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

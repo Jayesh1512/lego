@@ -1,0 +1,12 @@
+{
+  "manifestVersion": "1",
+  "id": "Broken",
+  "version": "1.0",
+  "contract": "0.9",
+  "title": "Broken on purpose",
+  "command": "python3 src/main.py",
+  "ops": {},
+  "kind": "wizard",
+  "kindProduces": ["Bad-Token"],
+  "kindConsumes": ["Bad-Token"]
+}

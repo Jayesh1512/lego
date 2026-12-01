@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "echo input",
+  "type": "object",
+  "description": "Any object. The echo module accepts anything and returns it.",
+  "additionalProperties": true
+}

@@ -1,0 +1,33 @@
+{
+  "manifestVersion": "1",
+  "id": "lego.uppercase",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Uppercase",
+  "description": "Uppercases a string. Proves the contract works across languages — this one is Node, the echo module is Python.",
+  "kind": "extractor",
+  "command": ["node", "src/main.js"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "description": "Uppercase input.text.",
+      "idempotent": true,
+      "exampleInput": { "text": "hello" }
+    }
+  },
+  "kindConsumes": ["text"],
+  "kindProduces": ["text_uppercase"],
+  "effects": {
+    "reads": [],
+    "writes": [],
+    "destructive": false
+  },
+  "limits": {
+    "timeoutMs": 5000,
+    "maxInputBytes": 1048576,
+    "maxOutputBytes": 1048576
+  },
+  "author": "jayesh",
+  "license": "MIT"
+}

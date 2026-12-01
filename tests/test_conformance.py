@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Self-verifying suite for the Lego contract and its validator.
+
+The point of these tests is NOT that the validator prints PASS. It is that the
+validator rejects modules that violate the contract, and accepts ones that do.
+A validator that accepts everything passes every happy-path test, so the negative
+cases here carry the real weight.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOL = os.path.join(ROOT, "tools", "lego_conform.py")
+
+
+def conform(module_rel: str, *flags: str) -> dict:
+    """Run the validator and return its parsed JSON report."""
+    proc = subprocess.run(
+        [sys.executable, TOOL, os.path.join(ROOT, module_rel), "--json", *flags],
+        capture_output=True, text=True, timeout=180,
+    )
+    if not proc.stdout.strip():
+        raise AssertionError(f"validator produced no output: {proc.stderr[:500]}")
+    return json.loads(proc.stdout)
+
+
+class ConformingModules(unittest.TestCase):
+    def test_echo_module_conforms(self):
+        r = conform("examples/echo-module", "--examples")
+        self.assertTrue(r["conforms"], f"unexpected failures: {r['failures']}")
+        self.assertEqual(r["failures"], [])
+
+    def test_uppercase_module_conforms(self):
+        """Proves the contract is not tied to one implementation language."""
+        r = conform("examples/uppercase-module", "--examples")
+        self.assertTrue(r["conforms"], f"unexpected failures: {r['failures']}")
+
+    def test_uppercase_module_actually_uppercases(self):
+        """Conformance is not correctness — this checks the module does its job."""
+        with open(os.path.join(ROOT, "examples/uppercase-module/lego.json")) as f:
+            manifest = json.load(f)
+        proc = subprocess.run(
+            manifest["command"],
+            input=json.dumps({
+                "contract": "1.0", "callId": "t1", "moduleId": "lego.uppercase",
+                "op": "run", "input": {"text": "lego"},
+            }),
+            capture_output=True, text=True,
+            cwd=os.path.join(ROOT, "examples/uppercase-module"), timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["output"]["text"], "LEGO")
+
+
+class ViolatingModules(unittest.TestCase):
+    def test_broken_manifest_is_rejected(self):
+        r = conform("tests/fixtures/broken-module")
+        self.assertFalse(r["conforms"])
+        failed = {c["check"] for c in r["failures"]}
+        # Every one of these is a deliberate defect in the fixture.
+        expected = {
+            "manifest: id matches dotted namespace",
+            "manifest: version is semver",
+            "manifest: contract major is 1",
+            "manifest: kind is a known label",
+            "manifest: command is a non-empty argv array",
+            "manifest: ops contains 'run'",
+            "manifest: effects declares reads, writes, destructive",
+        }
+        missing = expected - failed
+        self.assertFalse(missing, f"validator failed to catch: {sorted(missing)}")
+
+    def test_nondeterminism_without_declaration_is_rejected(self):
+        r = conform("tests/fixtures/liar-module")
+        self.assertFalse(r["conforms"])
+        failed = {c["check"] for c in r["failures"]}
+        self.assertIn("runtime: deterministic (two identical calls agree)", failed)
+
+    def test_missing_module_exits_2(self):
+        proc = subprocess.run(
+            [sys.executable, TOOL, "/nonexistent/module/path"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 2, "a bad path is a usage error, not a test failure")
+
+
+class Scaffolder(unittest.TestCase):
+    """A generated module must work, in every template language."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="lego-scaffold-")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _scaffold(self, name, lang, module_id):
+        dest = os.path.join(self.tmp, name)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"), dest,
+             "--id", module_id, "--title", "Test Module", "--lang", lang],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0,
+                         f"scaffold failed:\n{proc.stdout}\n{proc.stderr}")
+        return dest
+
+    def _invoke(self, dest, module_id, lang="python"):
+        entry = "src/main.py" if lang == "python" else "src/main.js"
+        runner = "python3" if lang == "python" else "node"
+        return subprocess.run(
+            [runner, entry],
+            input=json.dumps({"contract": "1.0", "callId": "c1",
+                              "moduleId": module_id, "op": "run", "input": {}}),
+            capture_output=True, text=True, cwd=dest, timeout=30,
+        )
+
+    def test_python_template_conforms_and_runs(self):
+        dest = self._scaffold("py", "python", "t.python")
+        r = conform(os.path.relpath(dest, ROOT))
+        self.assertTrue(r["conforms"], r["failures"])
+        proc = self._invoke(dest, "t.python", lang="python")
+        self.assertEqual(json.loads(proc.stdout)["status"], "ok")
+
+    def test_node_template_conforms_and_runs(self):
+        dest = self._scaffold("js", "node", "t.node")
+        r = conform(os.path.relpath(dest, ROOT))
+        self.assertTrue(r["conforms"], r["failures"])
+        proc = self._invoke(dest, "t.node", lang="node")
+        self.assertEqual(json.loads(proc.stdout)["status"], "ok")
+
+    def test_rejects_bad_module_id(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"),
+             os.path.join(self.tmp, "bad"), "--id", "nodot", "--title", "x"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 2)
+
+
+class SchemaValidator(unittest.TestCase):
+    """The bundled subset validator must not be silently permissive."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import importlib
+        self.mod = importlib.import_module("lego_conform")
+
+    def test_missing_required_property(self):
+        errors = self.mod.validate_schema({}, {"type": "object", "required": ["a"]})
+        self.assertTrue(errors)
+
+    def test_wrong_type(self):
+        errors = self.mod.validate_schema({"a": 1}, {"type": "object",
+                                                     "properties": {"a": {"type": "string"}}})
+        self.assertTrue(errors)
+
+    def test_additional_properties_false(self):
+        errors = self.mod.validate_schema({"a": 1, "b": 2},
+                                          {"type": "object", "properties": {"a": {}},
+                                           "additionalProperties": False})
+        self.assertTrue(errors)
+
+    def test_valid_instance_passes(self):
+        self.assertEqual(self.mod.validate_schema(
+            {"a": "x"}, {"type": "object", "properties": {"a": {"type": "string"}}}), [])
+
+    def test_bool_is_not_an_integer(self):
+        """JSON Schema: true is not an integer, but Python's bool subclasses int."""
+        errors = self.mod.validate_schema(True, {"type": "integer"})
+        self.assertTrue(errors)
+
+    def test_unsupported_keywords_are_reported_not_ignored_silently(self):
+        found = self.mod.unsupported_keywords({"properties": {"a": {"type": "string"}},
+                                               "oneOfSoft": []})
+        self.assertEqual(found, {"oneOfSoft"})
+
+    def test_synthesize_builds_minimal_valid_input(self):
+        """The test subject must satisfy a strict schema, not be invented."""
+        schema = {
+            "type": "object",
+            "required": ["text"],
+            "properties": {"text": {"type": "string"}},
+            "additionalProperties": False,
+        }
+        sample = self.mod.synthesize(schema)
+        self.assertEqual(sample, {"text": ""})
+        self.assertEqual(self.mod.validate_schema(sample, schema), [])
+
+    def test_synthesize_respects_enum_and_const(self):
+        self.assertEqual(self.mod.synthesize({"enum": ["a", "b"]}), "a")
+        self.assertEqual(self.mod.synthesize({"const": 7}), 7)
+
+    def test_property_names_are_not_keywords(self):
+        """Regression: the walker must not treat property names as keywords."""
+        found = self.mod.unsupported_keywords({
+            "type": "object",
+            "properties": {"echoed": {"type": "object"}, "keys": {"type": "array"}},
+        })
+        self.assertEqual(found, set())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

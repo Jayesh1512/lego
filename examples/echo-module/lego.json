@@ -1,0 +1,33 @@
+{
+  "manifestVersion": "1",
+  "id": "lego.echo",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Echo",
+  "description": "Returns its input. The known-good subject for the conformance validator; not useful for anything else.",
+  "kind": "other",
+  "command": ["python3", "src/main.py"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "description": "Echo the input object back.",
+      "idempotent": true,
+      "exampleInput": { "hello": "world", "n": 3 }
+    }
+  },
+  "kindConsumes": [],
+  "kindProduces": [],
+  "effects": {
+    "reads": [],
+    "writes": [],
+    "destructive": false
+  },
+  "limits": {
+    "timeoutMs": 5000,
+    "maxInputBytes": 1048576,
+    "maxOutputBytes": 1048576
+  },
+  "author": "jayesh",
+  "license": "MIT"
+}

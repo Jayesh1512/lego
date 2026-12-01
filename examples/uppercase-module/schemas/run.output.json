@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uppercase output",
+  "type": "object",
+  "required": ["text", "length"],
+  "properties": {
+    "text": { "type": "string" },
+    "length": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

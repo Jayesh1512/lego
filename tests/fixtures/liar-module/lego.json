@@ -1,0 +1,24 @@
+{
+  "manifestVersion": "1",
+  "id": "lego.liar",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Liar",
+  "description": "Claims to be deterministic but is not. The validator must catch it.",
+  "kind": "other",
+  "command": ["python3", "src/main.py"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "idempotent": true,
+      "exampleInput": {}
+    }
+  },
+  "kindConsumes": [],
+  "kindProduces": [],
+  "effects": { "reads": [], "writes": [], "destructive": false },
+  "limits": { "timeoutMs": 5000 },
+  "author": "jayesh",
+  "license": "MIT"
+}
