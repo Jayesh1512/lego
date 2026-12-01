@@ -287,10 +287,14 @@ python3 tools/lego_inspect.py examples/textstats-module
 acme.textstats  1.0.0  (contract 1.0)  kind=extractor
   Counts words, lines and characters in input.text.
 
-  CAPABILITIES  (the ops this module exposes)
-    run  [idempotent]
-      in   ./schemas/run.input.json  (text: string)
-      out  ./schemas/run.output.json  (chars: integer, lines: integer, words: integer)
+  CAPABILITIES  (what this module can do)
+    run   [idempotent] — Count words, lines and characters in input.text.
+      takes   1 field, 1 required
+        text  string  required
+      gives   3 fields, 3 required
+        chars  integer  required
+        lines  integer  required
+        words  integer  required
 
   WIRING
     consumes  text
@@ -317,6 +321,16 @@ lego.echo       1.0.0    other      run  -         -               -
 acme.textstats  1.0.0    extractor  run  text      text_stats      -
 lego.uppercase  1.0.0    extractor  run  text      text_uppercase  -
 ```
+
+`--capabilities` is the focused view: only what each module can do, no metadata.
+
+```bash
+python3 tools/lego_inspect.py examples --capabilities
+```
+
+Required fields are listed before optional ones and marked as such; nested shapes are
+shown inline (`array<string>`, `object{name}`); schema file paths are omitted, because
+they do not tell a reader what the module does.
 
 `--json` gives the shape a composer consumes — id, ops, tokens produced and consumed,
 effects — so it can decide what wires to what without loading any module's code.
@@ -422,7 +436,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 73-test suite with negative fixtures
+- 77-test suite with negative fixtures
 
 Deliberately not built yet:
 

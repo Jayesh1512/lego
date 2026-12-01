@@ -11,6 +11,7 @@
     "run": {
       "inputSchema": "./schemas/run.input.json",
       "outputSchema": "./schemas/run.output.json",
+      "description": "Count words, lines and characters in input.text.",
       "idempotent": true,
       "exampleInput": { "text": "one two three\nfour" }
     }

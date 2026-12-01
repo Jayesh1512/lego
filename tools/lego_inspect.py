@@ -63,6 +63,42 @@ def find_manifests(paths: list[str]) -> list[str]:
     return unique
 
 
+def type_string(schema) -> str:
+    """A compact type for one property, including nested shape where it is cheap."""
+    if not isinstance(schema, dict):
+        return "any"
+    if "const" in schema:
+        return f"const {json.dumps(schema['const'])}"
+    if isinstance(schema.get("enum"), list) and schema["enum"]:
+        return "enum(" + "|".join(str(v) for v in schema["enum"]) + ")"
+    t = schema.get("type")
+    if isinstance(t, list):
+        return "|".join(type_string({"type": x}) for x in t)
+    if t == "array":
+        items = schema.get("items")
+        inner = type_string(items) if isinstance(items, dict) else "any"
+        return f"array<{inner}>"
+    if t == "object" or (t is None and "properties" in schema):
+        sub = schema.get("properties")
+        if isinstance(sub, dict) and sub:
+            return "object{" + ",".join(sorted(sub)) + "}"
+        return "object"
+    return {"string": "string", "integer": "integer", "number": "number",
+            "boolean": "boolean", "null": "null"}.get(t, "any")
+
+
+def field_rows(schema) -> list:
+    """(name, type, required) for a schema's properties, required first."""
+    if not isinstance(schema, dict):
+        return []
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return []
+    required = set(schema.get("required") or [])
+    ordered = sorted(props, key=lambda n: (n not in required, n))
+    return [(name, type_string(props[name]), name in required) for name in ordered]
+
+
 def type_summary(schema) -> str:
     """A one-line description of an object schema's properties."""
     if not isinstance(schema, dict):
@@ -171,11 +207,21 @@ def describe(manifest_path: str, check: bool) -> dict:
                 schema_path = os.path.join(module_dir, rel)
                 try:
                     with open(schema_path, "r", encoding="utf-8") as f:
-                        capability[f"{direction}_summary"] = type_summary(json.load(f))
+                        loaded = json.load(f)
+                    capability[f"{direction}_summary"] = type_summary(loaded)
+                    capability[f"{direction}_fields"] = [
+                        {"name": n, "type": t, "required": req}
+                        for n, t, req in field_rows(loaded)
+                    ]
+                    capability[f"{direction}_schema"] = os.path.basename(rel)
                 except (OSError, json.JSONDecodeError) as e:
                     capability[f"{direction}_summary"] = f"(unreadable: {e})"
+                    capability[f"{direction}_fields"] = []
+                    capability[f"{direction}_schema"] = os.path.basename(rel)
             else:
                 capability[f"{direction}_summary"] = "(not declared)"
+                capability[f"{direction}_fields"] = []
+                capability[f"{direction}_schema"] = None
         capabilities.append(capability)
     entry["capabilities"] = capabilities
 
@@ -227,6 +273,37 @@ def render_list(entries: list[dict]) -> str:
     return "\n".join(out)
 
 
+def render_capabilities(entry: dict) -> list:
+    """The answer to 'what does this thing do', with no file paths in the way."""
+    out: list = []
+    for cap in entry.get("capabilities") or []:
+        tags = []
+        if cap.get("idempotent"):
+            tags.append("idempotent")
+        tag_text = f"   [{', '.join(tags)}]" if tags else ""
+        description = cap.get("description") or "(no description)"
+        out.append(f"    {cap['op']}{tag_text} — {description}")
+
+        for direction in ("input", "output"):
+            rows = cap.get(f"{direction}_fields") or []
+            label = "takes" if direction == "input" else "gives"
+            if not rows:
+                out.append(f"      {label}   (no fields)")
+                continue
+            required = sum(1 for r in rows if r["required"])
+            total = len(rows)
+            field_word = "field" if total == 1 else "fields"
+            out.append(f"      {label}   {total} {field_word}, {required} required")
+
+            name_width = max(len(r["name"]) for r in rows)
+            type_width = max(len(r["type"]) for r in rows)
+            for row in rows:
+                mark = "required" if row["required"] else "optional"
+                out.append(f"        {row['name'].ljust(name_width)}  "
+                           f"{row['type'].ljust(type_width)}  {mark}")
+    return out
+
+
 def render_detail(entry: dict) -> str:
     if not entry.get("ok"):
         return f"{entry.get('manifest')}\n  ERROR: {entry.get('error')}"
@@ -243,17 +320,8 @@ def render_detail(entry: dict) -> str:
     lines.append(f"  {entry['manifest']}")
 
     lines.append("")
-    lines.append("  CAPABILITIES  (the ops this module exposes)")
-    for cap in entry.get("capabilities") or []:
-        flags = []
-        if cap.get("idempotent"):
-            flags.append("idempotent")
-        suffix = f"  [{', '.join(flags)}]" if flags else ""
-        lines.append(f"    {cap['op']}{suffix}")
-        if cap.get("description"):
-            lines.append(f"      {cap['description']}")
-        lines.append(f"      in   {cap['input']}  ({cap['input_summary']})")
-        lines.append(f"      out  {cap['output']}  ({cap['output_summary']})")
+    lines.append("  CAPABILITIES  (what this module can do)")
+    lines.extend(render_capabilities(entry))
     if not entry.get("capabilities"):
         lines.append("    (none declared — a module must expose at least 'run')")
 
@@ -297,6 +365,8 @@ def main() -> int:
                     help="module directories, or trees to search (default: .)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--brief", action="store_true", help="summary table only")
+    ap.add_argument("--capabilities", action="store_true",
+                    help="only the capabilities — what each module can do")
     ap.add_argument("--check", action="store_true",
                     help="also run the conformance validator (executes each module)")
     args = ap.parse_args()
@@ -313,7 +383,7 @@ def main() -> int:
         print(json.dumps(entries, indent=2))
         return 0
 
-    if len(entries) > 1:
+    if len(entries) > 1 and not args.capabilities:
         print(render_list(entries))
         if args.brief:
             return 0
@@ -322,6 +392,21 @@ def main() -> int:
     if args.brief:
         if len(entries) == 1:
             print(render_list(entries))
+        return 0
+
+    if args.capabilities:
+        for index, entry in enumerate(entries):
+            if index:
+                print()
+            if not entry.get("ok"):
+                print(f"{entry.get('manifest')}\n  ERROR: {entry.get('error')}")
+                continue
+            label = entry["id"]
+            if entry.get("template"):
+                label = f"{os.path.basename(entry['dir'])} (template)"
+            print(f"{label}  {entry.get('version')}")
+            block = render_capabilities(entry)
+            print("\n".join(block) if block else "    (no capabilities declared)")
         return 0
 
     for index, entry in enumerate(entries):

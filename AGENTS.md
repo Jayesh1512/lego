@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 73-test suite; half of it is
+tests/      proves the proof      (start with the 77-test suite; half of it is
                                  modules that MUST fail)
 ```
 

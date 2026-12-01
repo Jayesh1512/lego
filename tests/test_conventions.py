@@ -429,6 +429,67 @@ class Inventory(unittest.TestCase):
         self.assertEqual(entry["consumes"], ["text"])
         self.assertEqual(entry["produces"], ["text_stats"])
 
+    def test_capabilities_show_fields_not_file_paths(self):
+        """The human view answers 'what does it do'; schema paths are noise there."""
+        proc = self._run([os.path.join(ROOT, "examples/textstats-module")])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("what this module can do", proc.stdout)
+        self.assertIn("takes", proc.stdout)
+        self.assertIn("gives", proc.stdout)
+        self.assertIn("required", proc.stdout)
+        self.assertNotIn("schemas/", proc.stdout,
+                         "file paths do not tell a reader what the module does")
+
+    def test_json_carries_structured_fields_for_each_op(self):
+        proc = self._run([os.path.join(ROOT, "examples/textstats-module"), "--json"])
+        capability = json.loads(proc.stdout)[0]["capabilities"][0]
+        self.assertEqual(capability["input_fields"],
+                         [{"name": "text", "type": "string", "required": True}])
+        names = {f["name"] for f in capability["output_fields"]}
+        self.assertEqual(names, {"words", "lines", "chars"})
+
+    def test_optional_fields_are_marked_and_required_ones_come_first(self):
+        self.tmp = tempfile.mkdtemp(prefix="lego-cap-")
+        dest = os.path.join(self.tmp, "opt")
+        os.makedirs(os.path.join(dest, "schemas"))
+        os.makedirs(os.path.join(dest, "src"))
+        with open(os.path.join(dest, "lego.json"), "w") as f:
+            json.dump({
+                "manifestVersion": "1", "id": "t.opt", "version": "1.0.0",
+                "contract": "1.0", "title": "Opt", "kind": "other",
+                "command": ["python3", "src/main.py"],
+                "ops": {"run": {"inputSchema": "./schemas/run.input.json",
+                                "outputSchema": "./schemas/run.output.json",
+                                "description": "Does the thing."}},
+                "effects": {"reads": [], "writes": [], "destructive": False},
+            }, f)
+        with open(os.path.join(dest, "schemas/run.input.json"), "w") as f:
+            json.dump({"type": "object", "required": ["alpha"],
+                       "properties": {"zeta": {"type": "string"},
+                                      "alpha": {"type": "string"}}}, f)
+        with open(os.path.join(dest, "schemas/run.output.json"), "w") as f:
+            json.dump({"type": "object", "properties": {}}, f)
+        with open(os.path.join(dest, "src/main.py"), "w") as f:
+            f.write("import sys\nsys.stdin.read()\n")
+
+        entry = json.loads(self._run([dest, "--json"]).stdout)[0]
+        fields = entry["capabilities"][0]["input_fields"]
+        self.assertEqual([f["name"] for f in fields], ["alpha", "zeta"],
+                         "required fields should be listed before optional ones")
+        self.assertEqual([f["required"] for f in fields], [True, False])
+
+        human = self._run([dest]).stdout
+        self.assertIn("optional", human)
+        self.assertIn("1 required", human)
+
+    def test_capabilities_flag_prints_only_the_capabilities(self):
+        proc = self._run([os.path.join(ROOT, "examples"), "--capabilities"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("run", proc.stdout)
+        for omitted in ("EFFECTS", "RUNTIME", "WIRING", "MODULE"):
+            self.assertNotIn(omitted, proc.stdout,
+                             "--capabilities must not print the summary table")
+
     def test_json_is_the_shape_a_composer_needs(self):
         proc = self._run([os.path.join(ROOT, "examples"), "--json"])
         entries = json.loads(proc.stdout)
