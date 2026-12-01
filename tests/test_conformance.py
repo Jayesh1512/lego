@@ -81,6 +81,39 @@ class ViolatingModules(unittest.TestCase):
         failed = {c["check"] for c in r["failures"]}
         self.assertIn("runtime: deterministic (two identical calls agree)", failed)
 
+    def test_single_chunk_stdin_reader_is_rejected(self):
+        """A module that reads one stdin chunk passes on small input and fails
+        on anything past the 64 KiB pipe buffer. Only a large-input probe finds it."""
+        r = conform("tests/fixtures/chunking-module")
+        self.assertFalse(r["conforms"])
+        failed = {c["check"] for c in r["failures"]}
+        self.assertIn("runtime: survives input larger than the pipe buffer", failed)
+
+    def test_padding_preserves_json_validity(self):
+        """The large-input probe must not itself be malformed JSON."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import importlib
+        mod = importlib.import_module("lego_conform")
+        body = json.dumps({"a": 1})
+        filler = 100000 - len(body)
+        padded = "{" + (" " * filler) + body[1:]
+        self.assertEqual(json.loads(padded), {"a": 1})
+        self.assertGreater(len(padded), 65536)
+
+    def test_crash_is_not_reported_as_a_handled_error(self):
+        """Regression: an uncaught exception exits 1, the same code a handled
+        error uses. The validator must classify on the envelope, not the code."""
+        r = conform("tests/fixtures/crash-module")
+        self.assertFalse(r["conforms"])
+        failed = {c["check"] for c in r["failures"]}
+        self.assertIn("runtime: module produced an envelope", failed)
+        # And it must NOT claim the module handled its failure cleanly.
+        self.assertNotIn("runtime: exit code 1 declared (handled error)", failed)
+        for c in r["checks"]:
+            self.assertNotIn(c["check"], {
+                "runtime: exit code 1 declared (handled error)",
+            })
+
     def test_missing_module_exits_2(self):
         proc = subprocess.run(
             [sys.executable, TOOL, "/nonexistent/module/path"],

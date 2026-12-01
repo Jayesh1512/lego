@@ -280,7 +280,8 @@ def load_manifest(module_dir: str) -> tuple[dict | None, str]:
 
 def invoke(manifest: dict, module_dir: str, op: str, payload: dict,
            call_id: str = "conform-0001", deadline_ms: int = 60000,
-           extra_envelope: dict | None = None) -> dict:
+           extra_envelope: dict | None = None,
+           pad_to_bytes: int = 0) -> dict:
     """Spawn the module per the contract and return a structured result."""
     cmd = list(manifest["command"])
     exe = cmd[0]
@@ -301,7 +302,16 @@ def invoke(manifest: dict, module_dir: str, op: str, payload: dict,
     }
     if extra_envelope:
         envelope.update(extra_envelope)
-    stdin_bytes = json.dumps(envelope).encode("utf-8")
+    body = json.dumps(envelope)
+
+    # JSON permits whitespace between any two tokens, so padding INSIDE the
+    # object is schema-neutral while pushing the closing brace past the OS pipe
+    # buffer (64 KiB). Padding after the JSON would not work: the whole object
+    # would still land in the first chunk and a naive reader would succeed.
+    if pad_to_bytes and len(body) < pad_to_bytes:
+        filler = pad_to_bytes - len(body)
+        body = "{" + (" " * filler) + body[1:]
+    stdin_bytes = body.encode("utf-8")
 
     started = time.time()
     try:
@@ -545,42 +555,55 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
 
     rep.add("runtime: module spawns", True)
 
-    # exit code + envelope
+    # --- crash, or handled error? -------------------------------------------
+    # The presence of a valid envelope is the reliable discriminator, NOT the
+    # exit code: every mainstream runtime (Node, Python, Go, Rust) exits 1 on an
+    # uncaught exception, which is the same code the contract assigns to a
+    # handled error. Testing the exit code first would report a crash as a
+    # clean, handled failure. Test the envelope first.
     exit_code = result["exitCode"]
     parsed = result["parsed"]
 
-    if exit_code == 0:
-        rep.add("runtime: exit code 0", True)
-        rep.add("runtime: stdout is one JSON object", parsed is not None,
-                result.get("parseError") or "")
-        if parsed is not None:
-            problems, output = check_envelope(parsed, manifest, call_id)
-            rep.add("runtime: response envelope is valid", not problems, "; ".join(problems))
-            status = parsed.get("status")
-            rep.add("runtime: exit 0 implies status 'ok'", status == "ok",
-                    f"exit 0 but status={status!r} — a crash and a reported error "
-                    f"must not be conflated")
-            if status == "ok" and "output" in parsed and out_schema:
-                errs = validate_schema(parsed["output"], out_schema)
-                rep.add("runtime: output validates against outputSchema", not errs,
-                        "; ".join(errs[:6]))
-    elif exit_code == 1:
-        rep.add("runtime: exit code 1 declared (handled error)", True)
-        rep.add("runtime: stdout is one JSON object", parsed is not None,
-                result.get("parseError") or "")
-        if parsed is not None:
-            problems, _ = check_envelope(parsed, manifest, call_id)
-            rep.add("runtime: error envelope is valid", not problems, "; ".join(problems))
-            rep.add("runtime: exit 1 implies status 'error'",
-                    parsed.get("status") == "error",
-                    f"exit 1 but status={parsed.get('status')!r}")
-    elif exit_code == 2:
-        rep.add("runtime: module rejected the sample input with exit 2", False,
-                "the conformance sample was refused as a usage error — "
-                "supply a real input via ops.run.exampleInput")
+    if parsed is None:
+        stderr_tail = (result.get("stderr") or "").strip()
+        detail = f"exit {exit_code}; stdout is not a JSON object"
+        if stderr_tail:
+            detail += f"; stderr: {stderr_tail[:400]}"
+        else:
+            detail += "; stderr empty"
+        rep.add("runtime: module produced an envelope", False, detail)
+        return rep
+
+    rep.add("runtime: module produced an envelope", True)
+    rep.add("runtime: stdout is one JSON object", True)
+
+    problems, output = check_envelope(parsed, manifest, call_id)
+    rep.add("runtime: response envelope is valid", not problems, "; ".join(problems))
+
+    status = parsed.get("status")
+
+    if status == "ok":
+        rep.add("runtime: exit code agrees with status", exit_code == 0,
+                f"status is 'ok' but exit code is {exit_code} — a success must exit 0")
+        if "output" in parsed and out_schema:
+            errs = validate_schema(parsed["output"], out_schema)
+            rep.add("runtime: output validates against outputSchema", not errs,
+                    "; ".join(errs[:6]))
+    elif status == "error":
+        rep.add("runtime: exit code agrees with status",
+                exit_code != 0,
+                "status is 'error' but exit code is 0 — a reported failure must "
+                "exit non-zero, or an app will treat it as success")
+        err = parsed.get("error") or {}
+        rep.add("runtime: sample input was accepted", False,
+                f"module reported {err.get('code')!r}: {err.get('message')!r}. The "
+                f"sample came from ops.run.exampleInput, or was synthesised from "
+                f"inputSchema if none was declared — declare a realistic "
+                f"exampleInput if your schema cannot express valid input",
+                warn=True)
+        return rep
     else:
-        rep.add("runtime: module did not crash", False,
-                f"exit {exit_code}; stderr: {result['stderr'].strip()[:400] or '(empty)'}")
+        rep.add("runtime: status is 'ok' or 'error'", False, f"got {status!r}")
         return rep
 
     def succeeded(res: dict) -> bool:
@@ -616,6 +639,21 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
             f"module returned exit {r_unknown.get('exitCode')} when the envelope "
             f"carried an unknown field; per CONTRACT.md §2 a module must ignore "
             f"unknown fields so the contract can grow")
+
+    # --- large input: stdin arrives in chunks, not in one piece ------------
+    # The OS pipe buffer is 64 KiB on macOS and Linux. A module that reads a
+    # single chunk parses small payloads happily and truncates real ones.
+    big = invoke(manifest, module_dir, "run", sample,
+                 call_id="conform-run-big", pad_to_bytes=262144)
+    if big.get("exitCode") is None:
+        rep.add("runtime: survives input larger than the pipe buffer", False,
+                f"module did not complete on a 256 KiB request ({big['kind']})")
+    else:
+        big_ok = succeeded(big)
+        rep.add("runtime: survives input larger than the pipe buffer", big_ok,
+                f"the body was valid JSON padded with whitespace inside the object "
+                f"to 256 KiB, so it arrives in several OS pipe chunks; module exited "
+                f"{big.get('exitCode')}. Read stdin to EOF — never assume one chunk")
 
     # --- stdout purity
     if result.get("parseError"):

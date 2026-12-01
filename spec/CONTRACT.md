@@ -26,6 +26,10 @@ app ──writes JSON to stdin──▶ module process ──writes JSON to stdo
   module's stdin, then closes stdin.
 - The module reads stdin **to EOF**, then writes **exactly one** JSON object (the
   *response envelope*) to stdout, then exits.
+- **stdin is a stream, not a single read.** A request larger than the OS pipe
+  buffer (64 KiB on macOS and Linux) arrives in several chunks. A module that reads
+  one chunk parses small payloads happily and corrupts large ones — a bug that
+  hides until real data shows up. Accumulate until EOF.
 - The module must not read from a TTY, must not require arguments, must not open
   a socket, and must not prompt.
 - stdout carries the response envelope and nothing else. All logging goes to
@@ -39,6 +43,18 @@ app ──writes JSON to stdin──▶ module process ──writes JSON to stdo
 | `1` | Module ran and reported a handled failure — envelope on stdout, `status` is `"error"` |
 | `2` | Usage/contract violation by the caller — envelope SHOULD be present but may be absent |
 | `>= 3` | Crash. The module is at fault. stdout is ignored; stderr is the evidence. |
+
+**The envelope, not the exit code, is authoritative.** Every mainstream runtime —
+Node, Python, Go, Rust — exits `1` on an uncaught exception, which is the same code
+assigned to a handled error in the table above. An app must therefore look for a
+valid envelope *first*, and treat its absence as a crash regardless of what the exit
+code claims. The codes above are advisory: useful to humans reading a log, and worth
+enforcing as defence in depth, but never the source of truth.
+
+A module that cannot produce an envelope has crashed, and it must not try to fake
+one. A module that *can* describe its failure must produce an envelope and exit `1`
+— including for internal errors it caught, because catching them means it handled
+them.
 
 The app treats a non-zero exit with no parseable envelope as a **crash**, not a
 module-reported error. Those are different things and the app must not confuse

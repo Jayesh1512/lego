@@ -1,0 +1,22 @@
+{
+  "manifestVersion": "1",
+  "id": "lego.chunking",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Chunking",
+  "description": "Reads a single stdin chunk. Passes on small input, breaks on anything past the 64 KiB pipe buffer. The validator must catch it.",
+  "kind": "other",
+  "command": ["node", "src/main.js"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "exampleInput": {}
+    }
+  },
+  "kindConsumes": [],
+  "kindProduces": [],
+  "effects": { "reads": [], "writes": [], "destructive": false },
+  "limits": { "timeoutMs": 10000 },
+  "license": "MIT"
+}

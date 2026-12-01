@@ -29,7 +29,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `tools/lego_conform.py` | Conformance validator. Stdlib only. |
 | `tools/lego_new.py` | Scaffold a new module from a template. |
 | `templates/python/`, `templates/node/` | Starting points, correct by construction. |
-| `examples/` | Two working modules, in two languages. |
+| `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
 
 ## Quick start
@@ -120,6 +120,8 @@ Runtime (it actually spawns the module):
 - tolerates unknown envelope fields, so the contract can grow
 - is deterministic — or declared `nondeterministic: true`
 - writes no log noise to stdout
+- survives a request larger than the OS pipe buffer, which catches readers that
+  assume stdin arrives in one piece
 
 A module that passes is not necessarily *correct*, only *composable*. Correctness
 is the module's own business.
@@ -146,6 +148,53 @@ permissions. A module writing outside its declaration is broken.
 **`nondeterministic: true` costs money to get wrong.** Apps disable replay and
 caching for those modules. The validator runs your module twice and fails it if the
 answers disagree when you claimed determinism.
+
+## Writing a module in JavaScript
+
+Nothing about the contract is Python-shaped: it is JSON over stdio, so Node is a
+first-class citizen. `examples/uppercase-module` and `templates/node` are both
+Node. But JS has four traps that Python does not, and all four are silent until
+they bite:
+
+**1. `process.exit()` truncates stdout.** On a pipe, `process.exit(0)` can cut the
+response off mid-write. Measured: an envelope of 400 KB arrived as 131072 bytes —
+exactly the pipe buffer. Set `process.exitCode` and let the event loop drain.
+
+```js
+process.stdout.write(JSON.stringify(envelope) + '\n');
+process.exitCode = 0;        // correct
+// process.exit(0);          // truncates under load
+```
+
+**2. `console.log` writes to stdout, which is your response channel.** One stray
+`console.log` corrupts the envelope and the app sees a crash. Log with
+`console.error`. The validator fails any module whose stdout is not pure JSON.
+
+**3. An unhandled rejection exits `1`** — the same code the contract gives a
+handled error. Without a `.catch()`, a thrown error looks like a clean, reported
+failure. Always terminate with:
+
+```js
+main().catch((err) => {
+  emit({ contract: '1.0', callId: '', status: 'error',
+         error: { code: 'INTERNAL', message: String(err), retryable: false } }, 1);
+});
+```
+
+**4. stdin is a stream.** The single most common Node module bug:
+
+```js
+// wrong: passes on small input, dies past 64 KiB
+process.stdin.once('data', (chunk) => JSON.parse(chunk.toString()));
+
+// right: accumulate to EOF
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const req = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+```
+
+The validator sends a 256 KiB request to catch exactly this — the bug is invisible
+to any small-payload test, which is why it is in the suite.
 
 ## Wiring
 

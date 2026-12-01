@@ -1,0 +1,23 @@
+{
+  "manifestVersion": "1",
+  "id": "acme.textstats",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Text Stats",
+  "description": "Counts words, lines and characters in input.text.",
+  "kind": "extractor",
+  "command": ["node", "src/main.js"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "idempotent": true,
+      "exampleInput": { "text": "one two three\nfour" }
+    }
+  },
+  "kindConsumes": ["text"],
+  "kindProduces": ["text_stats"],
+  "effects": { "reads": [], "writes": [], "destructive": false },
+  "limits": { "timeoutMs": 10000 },
+  "license": "MIT"
+}
