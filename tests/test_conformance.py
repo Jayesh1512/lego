@@ -122,6 +122,64 @@ class ViolatingModules(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, "a bad path is a usage error, not a test failure")
 
 
+class Documentation(unittest.TestCase):
+    """The rules file is only worth anything while it is true. Guard it."""
+
+    DOCS = ("AGENTS.md", "README.md", "spec/CONTRACT.md", "spec/MANIFEST.md")
+
+    def _text(self, name):
+        with open(os.path.join(ROOT, name)) as f:
+            return f.read()
+
+    def test_agents_md_exists_and_is_substantial(self):
+        path = os.path.join(ROOT, "AGENTS.md")
+        self.assertTrue(os.path.isfile(path), "AGENTS.md is the file agents read")
+        self.assertGreater(len(self._text("AGENTS.md")), 4000,
+                           "AGENTS.md must actually state the rules, not point elsewhere")
+
+    def test_agents_md_has_the_sections_agents_need(self):
+        text = self._text("AGENTS.md")
+        for required in ("Contract invariants", "Definition of done",
+                         "Working agreement", "Forbidden", "Where things go"):
+            self.assertIn(required, text, f"AGENTS.md lost its {required!r} section")
+
+    def test_documented_paths_exist(self):
+        """Every repo path named in the docs must actually be there."""
+        import re
+        pattern = re.compile(r"(?:examples|tests/fixtures|templates|tools)/[A-Za-z0-9_.-]+")
+        missing = []
+        for doc in self.DOCS:
+            for match in pattern.findall(self._text(doc)):
+                if "<" in match or match.endswith(":"):
+                    continue
+                if not os.path.exists(os.path.join(ROOT, match)):
+                    missing.append(f"{doc}: {match}")
+        self.assertEqual(missing, [], f"docs reference paths that do not exist: {missing}")
+
+    def test_stated_test_counts_match_reality(self):
+        """A doc that claims the wrong number of tests is the first sign of rot."""
+        import re
+        loader = unittest.TestLoader()
+        actual = loader.loadTestsFromModule(sys.modules[__name__]).countTestCases()
+
+        # Match one unambiguous phrasing, present in both docs. A looser pattern
+        # matched "python3 tests/..." as a claim of "3 tests".
+        claims = []
+        for doc in ("README.md", "AGENTS.md"):
+            for m in re.finditer(r"(\d+)-test suite", self._text(doc)):
+                claims.append((doc, int(m.group(1))))
+
+        for doc, claimed in claims:
+            self.assertEqual(claimed, actual,
+                             f"{doc} claims {claimed} tests but there are {actual}. "
+                             f"A rules file that lies about the suite teaches agents "
+                             f"to distrust it. Update the number.")
+
+    def test_readme_points_agents_at_the_rules(self):
+        self.assertIn("AGENTS.md", self._text("README.md"),
+                      "README.md must tell a reader the rules file exists")
+
+
 class Scaffolder(unittest.TestCase):
     """A generated module must work, in every template language."""
 

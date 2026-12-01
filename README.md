@@ -31,6 +31,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
 | `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
+| `AGENTS.md` | **Read this before contributing** — contract invariants, engineering rules, and the working agreement two agents follow. |
 
 ## Quick start
 
@@ -293,7 +294,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 24-test suite with negative fixtures
+- 29-test suite with negative fixtures
 
 Deliberately not built yet:
 
