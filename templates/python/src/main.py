@@ -1,28 +1,43 @@
 #!/usr/bin/env python3
 """{{ID}} — {{TITLE}}
 
-Contract: lego 1.0.  See spec/CONTRACT.md.
-Read one JSON request on stdin, write one JSON response on stdout.
-Logs go to stderr, never stdout.
+Contract: lego 1.0. See spec/CONTRACT.md and spec/CONVENTIONS.md section 7.
+
+THE BOUNDARY. Reads one JSON request from stdin, dispatches one op, writes one JSON
+response to stdout. It contains no domain logic: when you add a behaviour it goes in
+service.py, not here. Everything below is plumbing you should rarely touch.
 """
 from __future__ import annotations
 
 import json
 import sys
 
+from adapters import SystemClock
+from errors import LegoError, UsageError
+from log import Logger
+from service import TaskService
+
 MODULE_ID = "{{ID}}"
 CONTRACT = "1.0"
 
 
-def fail(call_id: str, code: str, message: str, retryable: bool, exit_code: int = 1) -> int:
-    """Emit a handled error. Errors are data — exit 1, not a crash."""
-    print(json.dumps({
+def emit(envelope: dict, exit_code: int) -> int:
+    """Write the response envelope and set the exit code.
+
+    stdout is the response channel: this is the only thing allowed to write to it.
+    """
+    sys.stdout.write(json.dumps(envelope) + "\n")
+    sys.stdout.flush()
+    return exit_code
+
+
+def error_envelope(call_id: str, err: LegoError) -> dict:
+    return {
         "contract": CONTRACT,
         "callId": call_id,
         "status": "error",
-        "error": {"code": code, "message": message, "retryable": retryable},
-    }))
-    return exit_code
+        "error": err.to_dict(),
+    }
 
 
 def main() -> int:
@@ -30,34 +45,70 @@ def main() -> int:
     try:
         req = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError as e:
-        return fail("", "BAD_ENVELOPE", f"stdin is not JSON: {e}", False, exit_code=2)
+        return emit(error_envelope("", UsageError(
+            "BAD_ENVELOPE", f"stdin is not JSON: {e}")), 2)
+
+    if not isinstance(req, dict):
+        return emit(error_envelope("", UsageError(
+            "BAD_ENVELOPE", "the request must be a JSON object")), 2)
 
     call_id = req.get("callId", "")
 
-    # A wrong moduleId is a wiring bug in the app, not our problem to absorb.
-    if req.get("moduleId") != MODULE_ID:
-        return fail(call_id, "MODULE_ID_MISMATCH",
-                    f"this is {MODULE_ID}, was addressed as {req.get('moduleId')!r}",
-                    False, exit_code=2)
+    # Logging is available as soon as the envelope is readable, so that even a
+    # caller mistake is diagnosable from stderr.
+    context = req.get("context")
+    if not isinstance(context, dict):
+        context = {}
+    env = context.get("env")
+    if not isinstance(env, dict):
+        env = {}
+    log = Logger(MODULE_ID, call_id, level=env.get("LEGO_LOG_LEVEL"))
 
-    if req.get("op", "run") != "run":
-        return fail(call_id, "UNKNOWN_OP", f"no such op: {req.get('op')!r}", False, exit_code=2)
+    # A wrong moduleId is a wiring bug in the app, not ours to absorb.
+    if req.get("moduleId") != MODULE_ID:
+        err = UsageError("MODULE_ID_MISMATCH",
+                         f"this is {MODULE_ID}, was addressed as {req.get('moduleId')!r}")
+        log.warn("addressed as the wrong module", addressed_as=req.get("moduleId"))
+        return emit(error_envelope(call_id, err), 2)
+
+    op = req.get("op", "run")
+    if op != "run":
+        err = UsageError("UNKNOWN_OP", f"no such op: {op!r}")
+        log.warn("unknown op requested", op=op)
+        return emit(error_envelope(call_id, err), 2)
 
     payload = req.get("input") or {}
     if not isinstance(payload, dict):
-        return fail(call_id, "BAD_INPUT", "input must be an object", False, exit_code=2)
+        err = UsageError("BAD_INPUT", "input must be an object")
+        log.warn("input was not an object")
+        return emit(error_envelope(call_id, err), 2)
 
-    # ---- do the work here -------------------------------------------------
-    output = {"ok": True}
-    # -----------------------------------------------------------------------
+    # Construct the adapters at the edge and inject them. This is the only place
+    # that decides which concrete implementation the domain gets.
+    service = TaskService(clock=SystemClock(), log=log)
 
-    print(json.dumps({
+    try:
+        output = service.run(payload)
+    except UsageError as err:
+        log.warn("usage error", code=err.code, message=err.message)
+        return emit(error_envelope(call_id, err), 2)
+    except LegoError as err:
+        # Errors are data: the module handled this, so exit 1 and say so.
+        log.error("run failed", code=err.code, message=err.message,
+                  retryable=err.retryable)
+        return emit(error_envelope(call_id, err), 1)
+    except Exception as err:  # noqa: BLE001 - the boundary must not leak a traceback
+        # We caught it, so we can describe it: this is a handled failure, not a crash.
+        log.error("unhandled exception", error_type=type(err).__name__, message=str(err))
+        return emit(error_envelope(call_id, LegoError(
+            "INTERNAL", str(err), retryable=False)), 1)
+
+    return emit({
         "contract": CONTRACT,
         "callId": call_id,
         "status": "ok",
         "output": output,
-    }))
-    return 0
+    }, 0)
 
 
 if __name__ == "__main__":

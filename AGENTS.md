@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 42-test suite; half of it is
+tests/      proves the proof      (start with the 47-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -105,7 +105,76 @@ change. Do not "improve" them in passing.
 
 ---
 
-## 3. Rules for checks (the validator)
+## 3. Rules for logging
+
+Logging is diagnostics. It is **not** a data channel: the envelope carries everything
+the app needs, and an app that greps stderr to decide something has found a missing
+envelope field. Full normative detail is `spec/CONVENTIONS.md` §8.
+
+The one rule that breaks the contract if you get it wrong:
+
+> **All logs go to stderr. Never stdout.** stdout is the response channel, and a
+> single stray line there turns a successful call into an unreadable crash.
+
+1. **Never `print`, `console.log`, or `System.out` for a log.** Use the module's
+   logger. stdout carries one JSON object and nothing else, ever.
+
+2. **Log lines are JSON Lines** — one JSON object per line, on stderr. Prose,
+   multi-line tracebacks and pretty-printed objects are not log records.
+
+3. **Every record has `ts`, `level`, `msg`, `module`**, plus `callId` once the
+   envelope has been read. `ts` is RFC 3339 UTC with milliseconds. `module` is the
+   manifest `id`. `callId` is what lets an app attribute a line to a call.
+
+4. **`msg` is a short human sentence** — lowercase start, no trailing period, no PII.
+   Never a JSON blob: put structured detail in extra fields, not inside `msg`.
+
+5. **Four levels only: `debug`, `info`, `warn`, `error`.** Use `info` for the normal
+   story of a call ("fetched 42 rows"), `warn` for degraded-but-proceeding, `error`
+   for a handled failure being reported. `debug` is off by default.
+
+6. **Level comes from `context.env.LEGO_LOG_LEVEL`, defaulting to `info`.** Read it
+   from `context.env` — never from the ambient environment, per CONTRACT §2.
+
+7. **Logging never changes behaviour.** A failed write to stderr must not fail the
+   call. Wrap the write; swallow its exceptions.
+
+8. **Cap the volume.** 1000 records per call. A runaway loop must not turn a 40 ms
+   call into a timeout, and the app's log pipeline is not your scratchpad.
+
+9. **Never log secrets or PII.** No tokens, keys, passwords, cookies, `Authorization`
+   headers, or whole records that may contain PII. Log a stable id instead. The
+   provided loggers auto-redact keys matching `password`/`token`/`secret`/
+   `authorization`/`cookie`/`apikey`, but do not rely on that alone.
+
+10. **An `error` log is not an error envelope.** A handled failure does both: log the
+    detail to stderr *and* return `status: "error"` with a code. Returning only the
+    log line means the app sees a success.
+
+11. **Never parse stderr for control flow.** If a caller wants to branch on a log
+    line, the contract is missing a field — add it to `output` or `error` instead.
+
+12. **NestJS: never `logger: false`.** Nest's default `Logger` writes to stdout and
+    will corrupt the envelope. Use the template's `JsonLoggerService`, which writes
+    JSON Lines to stderr and demotes Nest's own lifecycle chatter to `debug`. Turning
+    logging off to avoid the problem silently discards every diagnostic.
+
+13. **Use the provided logger; do not write another.** `log.py`, `log.js` and
+    `log.service.ts` in the templates already implement all of the above, including
+    redaction, the volume cap and the callId. If you need a behaviour they lack, fix
+    the shared template so every module gets it.
+
+14. **Do not log whole inputs or outputs** by default. They are large, may contain
+    PII, and the app already has them. Log counts, ids and durations.
+
+**Enforcement.** stdout purity is a hard fail in the validator (`runtime: stdout
+carries no log noise`). The shape of stderr records is checked as a warning
+(`logging: stderr is structured JSON lines`), because runtimes emit their own
+non-JSON chatter and that must not fail an otherwise conforming module.
+
+---
+
+## 4. Rules for checks (the validator)
 
 **Check names are an API.** Tests assert exact strings; humans read them in CI logs.
 Renaming a check is a breaking change — add a new one, deprecate the old deliberately.
@@ -141,7 +210,7 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 4. Rules for templates and examples
+## 5. Rules for templates and examples
 
 1. **A template must scaffold and conform with zero edits.** `lego_new.py` verifies
    its own output. If you change a template, run the suite.
@@ -164,7 +233,7 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 5. Rules for tests and fixtures
+## 6. Rules for tests and fixtures
 
 1. **stdlib `unittest`, offline, fast.** The suite must finish in seconds.
 
@@ -185,11 +254,11 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 6. Rules for spec changes
+## 7. Rules for spec changes
 
 0. **`spec/CONVENTIONS.md` is as normative as `CONTRACT.md`.** Folder layout, file
    naming, test shape, version bumps and package pinning all live there. Changing a
-   convention means changing its enforcement and its row in §8 of that document.
+   convention means changing its enforcement and its row in §10 of that document.
 
 1. **Spec and enforcement move in the same commit.** A rule in `spec/` that
    `lego_conform.py` does not check will rot; a check with no spec line is a rule
@@ -211,16 +280,16 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 7. Working agreement for two agents
+## 8. Working agreement for two agents
 
 Follow this and neither of you will spend a turn untangling the other's diff.
 
-### 7.1 Announce your file set before editing
+### 8.1 Announce your file set before editing
 
 State the files you intend to touch. If another agent is in a file you need, stop
 and coordinate — do not both edit it and hope.
 
-### 7.2 Ownership: single-writer files
+### 8.2 Ownership: single-writer files
 
 Some files are shared and conflicts there are expensive. One writer at a time:
 
@@ -234,7 +303,7 @@ Some files are shared and conflicts there are expensive. One writer at a time:
 Everything else has natural boundaries: one directory per fixture, one directory per
 template, one file per module. **Prefer adding a new file to editing a shared one.**
 
-### 7.3 Hotspot protocol
+### 8.3 Hotspot protocol
 
 If you must edit a single-writer file:
 
@@ -244,7 +313,7 @@ If you must edit a single-writer file:
    commit message and in your handoff: `hotspot: tools/lego_conform.py — added
    streaming probe; check numbering shifted`.
 
-### 7.4 Diffs
+### 8.4 Diffs
 
 1. **Never reformat, reorder, or "tidy" code you were not asked to change.** It
    destroys mergeability for no benefit.
@@ -254,7 +323,7 @@ If you must edit a single-writer file:
 4. **Do not revert another agent's work to make yours pass.** If their change breaks
    yours, say so.
 
-### 7.5 Division that works well here
+### 8.5 Division that works well here
 
 The repo decomposes cleanly along these lines:
 
@@ -264,7 +333,7 @@ The repo decomposes cleanly along these lines:
 Two agents can run these in parallel almost without touching each other, *if* the
 contract agent lands its rule in both `spec/` and `lego_conform.py` in one commit.
 
-### 7.6 Handoff
+### 8.6 Handoff
 
 When you finish, state in plain terms:
 
@@ -276,7 +345,7 @@ Never claim verification you did not run.
 
 ---
 
-## 8. Definition of done
+## 9. Definition of done
 
 Run these before declaring anything finished. All must pass.
 
@@ -310,7 +379,7 @@ Task-specific additions:
 
 ---
 
-## 9. Forbidden
+## 10. Forbidden
 
 - Adding a dependency to `tools/`.
 - **Any dependency that is not an exact version.** No `^`, `~`, `>=`, `*`, `latest`,
@@ -331,7 +400,7 @@ Task-specific additions:
 
 ---
 
-## 10. Where things go
+## 11. Where things go
 
 | You are adding | It goes |
 |---|---|
@@ -345,7 +414,7 @@ Task-specific additions:
 
 ---
 
-## 11. Non-goals
+## 12. Non-goals
 
 Do not build these unless the human asks. They were deferred deliberately, because
 they must be written *against* a proven contract:

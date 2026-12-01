@@ -761,6 +761,30 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
                 f"to 256 KiB, so it arrives in several OS pipe chunks; module exited "
                 f"{big.get('exitCode')}. Read stdin to EOF — never assume one chunk")
 
+    # --- stderr shape: log records must be JSON Lines (CONVENTIONS section 8) --
+    # A warning, not a failure: runtimes emit their own non-JSON chatter (Python
+    # warnings, Node deprecations) and that must not fail a conforming module.
+    stderr_text = (result.get("stderr") or "").strip()
+    if stderr_text:
+        offenders = []
+        for line in stderr_text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                offenders.append(line[:120])
+                continue
+            if not isinstance(record, dict) or "level" not in record or "msg" not in record:
+                offenders.append(line[:120])
+        rep.add("logging: stderr is structured JSON lines", not offenders,
+                (f"{len(offenders)} line(s) are not JSON records with level and msg, "
+                 f"e.g. {offenders[0]!r} — spec/CONVENTIONS.md section 8 requires one "
+                 f"JSON object per line") if offenders else "", warn=True)
+    else:
+        rep.add("logging: stderr is structured JSON lines", True)
+
     # --- stdout purity
     if result.get("parseError"):
         rep.add("runtime: stdout carries no log noise", False, result["parseError"])

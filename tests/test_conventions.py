@@ -208,5 +208,107 @@ class RejectionThroughTheValidator(unittest.TestCase):
                          "package checks must be skipped entirely without package.json")
 
 
+class Logging(unittest.TestCase):
+    """spec/CONVENTIONS.md section 8, and AGENTS.md section 3."""
+
+    REQUIRED = ("ts", "level", "msg", "module", "callId")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="lego-log-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _scaffold(self, lang, name):
+        dest = os.path.join(self.tmp, name)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "tools", "lego_new.py"), dest,
+             "--id", f"t.{name}", "--title", "Log", "--lang", lang, "--no-check"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return dest
+
+    def _invoke(self, dest, lang, module_id):
+        entry = {"python": ["python3", "src/main.py"],
+                 "node": ["node", "src/main.js"]}[lang]
+        return subprocess.run(
+            entry,
+            input=json.dumps({
+                "contract": "1.0", "callId": "log1", "moduleId": module_id,
+                "op": "run", "input": {},
+                "context": {"env": {"LEGO_LOG_LEVEL": "info"}},
+            }),
+            capture_output=True, text=True, cwd=dest, timeout=60,
+        )
+
+    def _assert_standard(self, proc, module_id):
+        # stdout carries the envelope and nothing else
+        self.assertEqual(len(proc.stdout.strip().splitlines()), 1,
+                         "stdout must be exactly one JSON object")
+        self.assertEqual(json.loads(proc.stdout)["status"], "ok")
+
+        lines = [ln for ln in proc.stderr.strip().splitlines() if ln.strip()]
+        self.assertTrue(lines, "the template should log at level info")
+        for line in lines:
+            record = json.loads(line)          # raises if it is not JSON Lines
+            for field in self.REQUIRED:
+                self.assertIn(field, record, f"log record missing {field}: {record}")
+            self.assertIn(record["level"], ("debug", "info", "warn", "error"))
+            self.assertEqual(record["module"], module_id)
+            self.assertNotIn(" ", record["msg"][:1] + record["msg"][-1:],
+                             "msg should be a plain sentence")
+
+    def test_python_template_logs_json_lines_to_stderr(self):
+        dest = self._scaffold("python", "py")
+        self._assert_standard(self._invoke(dest, "python", "t.py"), "t.py")
+
+    def test_node_template_logs_json_lines_to_stderr(self):
+        dest = self._scaffold("node", "js")
+        self._assert_standard(self._invoke(dest, "node", "t.js"), "t.js")
+
+    def test_level_from_context_env_honoured(self):
+        """debug lines appear only when context.env asks for them."""
+        dest = self._scaffold("python", "lvl")
+        quiet = self._invoke(dest, "python", "t.lvl")
+        loud = subprocess.run(
+            ["python3", "src/main.py"],
+            input=json.dumps({"contract": "1.0", "callId": "l2", "moduleId": "t.lvl",
+                              "op": "run", "input": {},
+                              "context": {"env": {"LEGO_LOG_LEVEL": "error"}}}),
+            capture_output=True, text=True, cwd=dest, timeout=60,
+        )
+        self.assertIn("info", quiet.stderr)
+        self.assertEqual(loud.stderr.strip(), "",
+                         "LEGO_LOG_LEVEL=error must silence info records")
+
+    def test_prose_on_stderr_warns_but_does_not_fail(self):
+        """Runtimes emit their own chatter; that must not break conformance."""
+        dest = self._scaffold("python", "prose")
+        main_path = os.path.join(dest, "src/main.py")
+        with open(main_path) as f:
+            src = f.read()
+        # Write prose to stderr the way a careless module would. Built as separate
+        # lines so no nested escape sequences are involved.
+        prose = ["from service import TaskService", "import sys as _s",
+                 "_s.stderr.write('just some prose')"]
+        src = src.replace("from service import TaskService", "\n".join(prose))
+        with open(main_path, "w") as f:
+            f.write(src)
+        report = conform(dest)
+        self.assertTrue(report["conforms"],
+                        "a prose line on stderr must be a warning, not a failure")
+        warned = {c["check"] for c in report["warnings"]}
+        self.assertIn("logging: stderr is structured JSON lines", warned)
+
+    def test_agents_md_states_the_logging_rules(self):
+        with open(os.path.join(ROOT, "AGENTS.md")) as f:
+            text = f.read()
+        self.assertIn("Rules for logging", text)
+        for rule in ("stderr", "JSON Lines", "callId", "LEGO_LOG_LEVEL",
+                     "logger: false", "redact"):
+            self.assertIn(rule, text, f"AGENTS.md logging rules must mention {rule}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

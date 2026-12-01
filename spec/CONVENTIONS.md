@@ -284,7 +284,7 @@ This is deliberate: a validator that needs an install is a validator that stops 
 
 `lego_conform.py` fails a module whose `package.json` contains any non-exact version,
 or which lacks a lockfile. Any Python module with a `requirements.txt` containing a
-range fails the same way. See §8.
+range fails the same way. See §10.
 
 ---
 
@@ -304,17 +304,159 @@ artefact.
 
 ---
 
-## 7. Changing these conventions
+## 7. Code structure
+
+Every module, in every language, is **ports and adapters**. The shape is identical;
+only the idiom changes. This is not decoration: it is what makes the work testable
+without spawning a process, and liftable into a server without a rewrite.
+
+```
+src/
+  main.<ext>        BOUNDARY. Reads stdin, builds the logger, constructs the
+                    service with default adapters, dispatches one op, writes the
+                    envelope, sets the exit code. NO business logic. Never edited
+                    to add a feature.
+
+  service.<ext>     DOMAIN. One class. One public method per op. Depends only on
+                    the interfaces in ports.<ext>. Raises typed errors, never
+                    formats an envelope and never writes to a stream.
+
+  ports.<ext>       INTERFACES. What the service needs from the outside world.
+                    Python: typing.Protocol. TypeScript: abstract class used as a
+                    DI token. JS: JSDoc typedefs. No implementations here.
+
+  adapters.<ext>    IMPLEMENTATIONS of ports: an HTTP client, a file reader, a
+                    clock. The only place that touches the network or disk, and
+                    therefore the only place that must match `effects`.
+
+  errors.<ext>      One exception type carrying a stable error code, a message and
+                    a retryable flag. The boundary converts it to an error
+                    envelope; nothing else knows the wire format.
+
+  log.<ext>         Structured logger, stderr only. See §8.
+```
+
+Rules:
+
+1. **`main` never contains domain logic.** If you are adding an `if` about the
+   module's subject to `main`, it belongs in `service`.
+2. **`service` takes its collaborators in the constructor** and knows only their
+   interface. A service that imports a concrete HTTP client cannot be tested and
+   cannot be promoted.
+3. **`service` never touches stdin, stdout, or the clock directly.** Time comes from
+   a `Clock` port if it matters, so the service stays deterministic.
+4. **One public method per op.** `run` is mandatory; `score`, `enrich` etc. are
+   additional methods on the same class, not additional classes. A module with two
+   ops has one service with two methods — see CONTRACT §9.
+5. **Adapters are constructed in `main`, not inside the service.** That is the
+   whole point of the interface: the default wiring lives at the edge.
+6. **No module-level mutable state.** A class instance per call. Module globals make
+   concurrency and replay unsafe.
+7. **Errors are typed, not strings.** `raise LegoError("SOURCE_UNAVAILABLE", ...)` /
+   `throw new LegoError('SOURCE_UNAVAILABLE', ...)`. The boundary is the only place
+   that knows a code becomes JSON.
+8. **NestJS modules follow the same shape**, with the framework supplying the wiring:
+   `service.ts` is `@Injectable()`, ports become abstract-class tokens, adapters are
+   providers listed in `app.module.ts`. `main.ts` still holds no domain logic.
+
+Naming, so two agents produce identical files:
+
+| Concern | Python | JS | TypeScript (Nest) |
+|---|---|---|---|
+| Boundary | `main.py` | `main.js` | `main.ts` |
+| Domain | `service.py` → `TaskService` | `service.js` → `TaskService` | `service.ts` → `TaskService` |
+| Interfaces | `ports.py` → `HttpPort` | `ports.js` → `HttpPort` | `ports.ts` → `HttpPort` (abstract) |
+| Implementations | `adapters.py` → `HttpAdapter` | `adapters.js` | `adapters.ts` |
+| Errors | `errors.py` → `LegoError` | `errors.js` | `errors.ts` |
+| Logging | `log.py` → `Logger` | `log.js` → `Logger` | `log.service.ts` → `JsonLoggerService` |
+
+Class names are `PascalCase` in all three. Files are `snake_case.py` and
+`lowercase.js` per §2; TypeScript keeps Nest's `<name>.<role>.ts`.
+
+---
+
+## 8. Logging
+
+Logging exists for humans and for the app's diagnostics. It **never** carries data the
+app depends on — the envelope does that. Getting this wrong is how a module reports
+success while having failed.
+
+### 8.1 The rule
+
+1. **All logs go to stderr. Never stdout.** stdout is the response channel; a single
+   log line there destroys the envelope. This is CONTRACT §1 and it is enforced.
+2. **Log lines are JSON objects, one per line** (JSON Lines). Not prose, not `print`,
+   not `console.log`. Machinery must be able to parse them without guessing.
+3. **The app must never parse stderr for control flow.** Diagnostics only. If you
+   find yourself grepping stderr to decide something, the envelope is missing a field
+   and that is the bug.
+4. **Logging never changes behaviour.** A failed `write` to stderr must not fail the
+   call. Wrap it.
+5. **Volume is capped.** Default 1000 records per call; beyond that the logger drops
+   silently. An unbounded loop can otherwise turn a 40 ms call into a timeout.
+
+### 8.2 Record shape
+
+```json
+{"ts":"2026-12-01T09:14:02.113Z","level":"info","msg":"fetched companies",
+ "module":"acme.sourcer","callId":"01J8ZK4Q...","count":42}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `ts` | yes | RFC 3339 UTC, millisecond precision, `Z` suffix. |
+| `level` | yes | `debug` \| `info` \| `warn` \| `error`. Nothing else. |
+| `msg` | yes | Short human sentence. Lowercase start, no trailing period, no PII. |
+| `module` | yes | The manifest `id`. Lets an app attribute a line without the manifest. |
+| `callId` | when known | The request's `callId`. Correlates every line to one call. |
+| *(extra)* | optional | Domain fields. Must be JSON-serialisable. |
+
+### 8.3 Levels
+
+| Level | Use for | Example |
+|---|---|---|
+| `debug` | developer detail, off by default | cache hit, retry attempt |
+| `info` | the normal story of one call | started, fetched 42 rows, done |
+| `warn` | degraded but proceeding | page 3 timed out, continuing |
+| `error` | a handled failure being reported | upstream returned 503 |
+
+An `error` log is **not** a substitute for an error envelope. Both happen: log the
+detail, return the envelope.
+
+### 8.4 Configuration
+
+The level comes from `LEGO_LOG_LEVEL` in `context.env`, defaulting to `info`. This is
+the only environment variable a module reads by convention, and it must be read from
+`context.env` — never inherited ambiently, per CONTRACT §2.
+
+### 8.5 Redaction
+
+Never log: tokens, API keys, passwords, cookies, `Authorization` headers, full request
+bodies that may contain any of those, or whole records that may contain PII. Log a
+stable identifier instead of a record. Key names matching `password`, `token`,
+`secret`, `key`, `authorization`, `cookie` are redacted automatically by the provided
+logger; do not rely on that alone.
+
+### 8.6 NestJS
+
+Nest's default `Logger` writes to **stdout** and will corrupt the envelope. A NestJS
+module must supply a logger service that writes JSON Lines to stderr and pass it to
+`NestFactory.createApplicationContext(AppModule, { logger: new JsonLoggerService() })`.
+Do not set `logger: false` and call it done — that silently discards diagnostics.
+
+---
+
+## 9. Changing these conventions
 
 1. Propose the change in `spec/CONVENTIONS.md` **and** its enforcement, in one commit.
-2. If a rule cannot be enforced, say so in §8 with the reason and what to look for in
+2. If a rule cannot be enforced, say so in §10 with the reason and what to look for in
    review. Do not leave a rule silently unenforced.
 3. A convention change that invalidates existing modules is a framework **major** and
    must include a migration note in `README.md`.
 
 ---
 
-## 8. Enforcement map
+## 10. Enforcement map
 
 Which rule is checked by what. Anything absent from this table is enforced by review.
 
@@ -332,6 +474,9 @@ Which rule is checked by what. Anything absent from this table is enforced by re
 | module id shape, dotted | `manifest: id matches dotted namespace` |
 | module version is semver | `manifest: version is semver` |
 | contract major | `manifest: contract major is 1` |
+| log records are JSON Lines (§8) | `logging: stderr is structured JSON lines` (**warning** — runtimes emit their own chatter) |
+| stdout carries no logs (§8) | `runtime: stdout carries no log noise` |
+| an error log is not an error envelope | review, plus the exit-code check |
 | test counts and doc paths | `Documentation` test class |
 | stdlib-only tools | review + `tools/` importing nothing |
 | no committed `dist/` | `.gitignore` + review |

@@ -1,41 +1,41 @@
-import { Injectable } from '@nestjs/common';
-import { RequestEnvelope, ResponseEnvelope } from './envelope';
-import { CONTRACT, MODULE_ID } from './module-id';
-
 /**
- * The work lives here, as a normal Nest provider.
+ * The domain. One class, one public method per op.
  *
- * In a long-lived Nest app this service would be injected into a controller and
- * called thousands of times. In a lego module the container is bootstrapped,
- * this method is called once, and the container is closed. The DI graph is real
- * either way, which is the point: you can develop a module and promote it into
- * a server without rewriting it.
+ * Spec: spec/CONVENTIONS.md section 7.
+ *
+ * This is the only file you should need to change to make the module do its job. It
+ * takes its collaborators through the constructor (NestJS injects them), depends only
+ * on the abstract classes in ports.ts, and throws typed errors. It never touches
+ * stdin, stdout, or the exit code.
+ *
+ * In a long-lived Nest app this service would be injected into a controller and called
+ * thousands of times. In a lego module the container is bootstrapped, this method is
+ * called once, and the container is closed. The DI graph is real either way, which is
+ * the point: you can develop a module and promote it into a server without a rewrite.
  */
+import { Inject, Injectable } from '@nestjs/common';
+import { ClockPort } from './ports';
+import { JsonLoggerService } from './log.service';
+import { LegoError } from './errors';
+
 @Injectable()
 export class TaskService {
-  async handle(req: RequestEnvelope): Promise<ResponseEnvelope> {
-    const callId = req.callId ?? '';
+  constructor(
+    @Inject(ClockPort) private readonly clock: ClockPort,
+    private readonly log: JsonLoggerService,
+  ) {}
 
-    if (req.moduleId !== MODULE_ID) {
-      return this.fail(callId, 'MODULE_ID_MISMATCH',
-        `this is ${MODULE_ID}, was addressed as ${String(req.moduleId)}`);
-    }
-    if ((req.op ?? 'run') !== 'run') {
-      return this.fail(callId, 'UNKNOWN_OP', `no such op: ${String(req.op)}`);
-    }
+  /** The 'run' op. Return the `output` object, or throw a LegoError. */
+  async run(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.log.log({ msg: 'run started', at: this.clock.nowIso() }, 'TaskService');
 
-    const input = req.input ?? {};
-
-    // ---- do the work here --------------------------------------------------
+    // ---- do the work here ---------------------------------------------------
     const output: Record<string, unknown> = { ok: true };
-    // ------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
 
-    return { contract: CONTRACT, callId, status: 'ok', output };
-  }
-
-  private fail(callId: string, code: string, message: string,
-               retryable = false): ResponseEnvelope {
-    return { contract: CONTRACT, callId, status: 'error',
-             error: { code, message, retryable } };
+    this.log.log({ msg: 'run finished' }, 'TaskService');
+    return output;
   }
 }
+
+export { LegoError };

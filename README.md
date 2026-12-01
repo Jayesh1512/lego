@@ -302,6 +302,26 @@ that check. A module needs conformance (from the validator, not hand-rolled) plu
 test that it computes the right answer — composability is not correctness. A template
 is scaffolded and invoked. Docs are tested for accuracy, not prose.
 
+**Structure is the same in every language — ports and adapters:**
+
+```
+src/main.<ext>      boundary: stdin/stdout, exit codes. No domain logic.
+src/service.<ext>   the domain: one class, one method per op, collaborators injected
+src/ports.<ext>     interfaces the domain needs (Protocol / abstract class / typedef)
+src/adapters.<ext>  implementations; the only layer touching network, disk, clock
+src/errors.<ext>    typed errors with stable codes
+src/log.<ext>       structured logger, stderr only
+```
+
+`service` never touches stdin, stdout or the clock; `main` never contains a business
+rule. That is what makes a module testable without spawning a process and liftable into
+a server without a rewrite.
+
+**Logging** is JSON Lines on stderr — `ts`, `level`, `msg`, `module`, `callId` — never
+stdout, which is the response channel. Nest's default logger writes to stdout, so the
+Nest template ships `JsonLoggerService` instead. Details in `spec/CONVENTIONS.md` §8;
+the rules an agent must follow are in `AGENTS.md` §3.
+
 **Versions are four separate things:** the contract (`1.0`, major-only for wire
 breaks), `manifestVersion` (file format), the module's own semver (major when `output`
 breaks a consumer), and the repo's git tags. Full bump table in
@@ -341,7 +361,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 42-test suite with negative fixtures
+- 47-test suite with negative fixtures
 
 Deliberately not built yet:
 

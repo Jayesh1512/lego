@@ -139,8 +139,9 @@ class Documentation(unittest.TestCase):
 
     def test_agents_md_has_the_sections_agents_need(self):
         text = self._text("AGENTS.md")
-        for required in ("Contract invariants", "Definition of done",
-                         "Working agreement", "Forbidden", "Where things go"):
+        for required in ("Contract invariants", "Rules for logging",
+                         "Definition of done", "Working agreement", "Forbidden",
+                         "Where things go"):
             self.assertIn(required, text, f"AGENTS.md lost its {required!r} section")
 
     def test_documented_paths_exist(self):
