@@ -184,3 +184,9 @@ fail for the right reasons.
 
 Python 3.9+ for the tools. Node 18+ only if you write Node modules. No third-party
 packages anywhere.
+
+---
+
+Not affiliated with, endorsed by, or connected to the LEGO Group. "Lego" here is
+used in its plain-English sense of interlocking parts, and the project is
+unrelated to the toy company.
