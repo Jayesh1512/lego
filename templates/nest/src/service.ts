@@ -17,6 +17,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ClockPort } from './ports';
 import { JsonLoggerService } from './log.service';
 import { LegoError } from './errors';
+import type { RunInput, RunOutput } from './wire';
 
 @Injectable()
 export class TaskService {
@@ -26,11 +27,11 @@ export class TaskService {
   ) {}
 
   /** The 'run' op. Return the `output` object, or throw a LegoError. */
-  async run(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async run(payload: RunInput): Promise<RunOutput> {
     this.log.log({ msg: 'run started', at: this.clock.nowIso() }, 'TaskService');
 
     // ---- do the work here ---------------------------------------------------
-    const output: Record<string, unknown> = { ok: true };
+    const output: RunOutput = { ok: true };
     // -------------------------------------------------------------------------
 
     this.log.log({ msg: 'run finished' }, 'TaskService');

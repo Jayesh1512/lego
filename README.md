@@ -30,6 +30,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `tools/lego_conform.py` | Conformance validator. Stdlib only. |
 | `tools/lego_new.py` | Scaffold a new module from a template. |
 | `tools/lego_log.py` | Render JSON Lines log records for a human, with colour. The only place colour exists. |
+| `tools/lego_types.py` | Generate `src/wire.*` — static types plus a runtime validator — from the schemas. |
 | `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
 | `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
@@ -318,6 +319,15 @@ src/log.<ext>       structured logger, stderr only
 rule. That is what makes a module testable without spawning a process and liftable into
 a server without a rewrite.
 
+**Type safety comes from the schemas, in every language.** `tools/lego_types.py` reads
+the op schemas and emits `src/wire.<ext>`: TypedDict / `interface` / JSDoc typedef for
+the static side, and a `validate_input` / `validate_output` pair for the runtime side.
+Both are generated, so they cannot drift, and the validator fails a module whose wire
+file is stale. A caller sending the wrong shape gets `BAD_INPUT` with a list of JSON
+pointer problems (`$.text: expected string, got number`) — not a `KeyError` or an
+`undefined`. Off-schema *output* is `INTERNAL`, because that is a bug in the module
+and a valid-looking envelope would hide it.
+
 **Logging** is JSON Lines on stderr — `ts`, `level`, `msg`, `module`, `callId` — never
 stdout, which is the response channel. Nest's default logger writes to stdout, so the
 Nest template ships `JsonLoggerService` instead. Details in `spec/CONVENTIONS.md` §8;
@@ -362,7 +372,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 55-test suite with negative fixtures
+- 63-test suite with negative fixtures
 
 Deliberately not built yet:
 

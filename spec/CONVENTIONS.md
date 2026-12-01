@@ -284,7 +284,7 @@ This is deliberate: a validator that needs an install is a validator that stops 
 
 `lego_conform.py` fails a module whose `package.json` contains any non-exact version,
 or which lacks a lockfile. Any Python module with a `requirements.txt` containing a
-range fails the same way. See §10.
+range fails the same way. See §11.
 
 ---
 
@@ -489,17 +489,77 @@ Do not set `logger: false` and call it done — that silently discards diagnosti
 
 ---
 
-## 9. Changing these conventions
+## 9. Type safety
+
+The schemas are the only description of a module's data. Type safety here means that
+no hand-written shape can quietly disagree with them.
+
+### 9.1 What is generated
+
+`tools/lego_types.py` reads `lego.json` plus the schemas and writes `src/wire.<ext>`:
+
+- **static types** — TypedDict, `interface`, or JSDoc typedef, per op, input and output
+- **a runtime validator** — `validate_input(op, value)` returning a list of problems,
+  plus `validate_output` for a self-check before replying
+
+The file is **committed**, because a module must run from a bare clone, and it must be
+regenerated whenever the schemas change. The validator fails a module whose generated
+types are stale: a stale file types fields that no longer exist, which is worse than
+having none.
+
+It is called `wire`, not `types`: `src/` is `sys.path[0]` when a module runs, so a
+`types.py` there would shadow the standard library's `types` module.
+
+### 9.2 Both layers, and why
+
+| Layer | Catches | Fails |
+|---|---|---|
+| static types | wrong field names, wrong shapes, wrong types | while you are typing (editor, `tsc`) |
+| runtime validator | whatever the app actually sends | at the boundary, with a report |
+
+Static types are erased before execution, so they cannot protect a process that
+receives JSON from outside. The runtime validator is the one that matters at the
+boundary; the static types are what make the service ergonomic to write. Shipping only
+one of the two is a half-answer.
+
+### 9.3 What is checked
+
+The same subset the framework supports everywhere: `type`, `properties`, `required`,
+`items`, `enum`, `const`, `additionalProperties`, `minimum`, `maximum`, `minLength`,
+`maxLength`. Anything else is reported by the generator on stderr and typed loosely —
+never silently dropped.
+
+### 9.4 Failure behaviour
+
+- **Bad input** → `BAD_INPUT`, exit 2, with `details.problems` listing each problem and
+  its JSON pointer: `$.text: expected string, got number`. It is the caller's mistake.
+- **Off-schema output** → `INTERNAL`, exit 1. That is a bug in the module, and handing
+  the app a valid-looking envelope instead would hide it.
+
+### 9.5 Regenerating
+
+```bash
+python3 tools/lego_types.py <module-dir>           # write
+python3 tools/lego_types.py <module-dir> --check   # exit 1 if stale
+python3 tools/lego_types.py <module-dir> --stdout  # inspect without writing
+```
+
+`lego_new.py` generates it at scaffold time, from the schemas it just copied, so a new
+module is typed before it has a chance to drift.
+
+---
+
+## 10. Changing these conventions
 
 1. Propose the change in `spec/CONVENTIONS.md` **and** its enforcement, in one commit.
-2. If a rule cannot be enforced, say so in §10 with the reason and what to look for in
+2. If a rule cannot be enforced, say so in §11 with the reason and what to look for in
    review. Do not leave a rule silently unenforced.
 3. A convention change that invalidates existing modules is a framework **major** and
    must include a migration note in `README.md`.
 
 ---
 
-## 10. Enforcement map
+## 11. Enforcement map
 
 Which rule is checked by what. Anything absent from this table is enforced by review.
 
@@ -522,6 +582,7 @@ Which rule is checked by what. Anything absent from this table is enforced by re
 | no ANSI escapes from a module (§8.7) | `logging: stderr carries no ANSI escapes` (**warning**) |
 | presenter honours NO_COLOR / TTY | `LogPresenter` test class |
 | an error log is not an error envelope | review, plus the exit-code check |
+| generated types match schemas (§9) | `types: generated types match the schemas` |
 | test counts and doc paths | `Documentation` test class |
 | stdlib-only tools | review + `tools/` importing nothing |
 | no committed `dist/` | `.gitignore` + review |

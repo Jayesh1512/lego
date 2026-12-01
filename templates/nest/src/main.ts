@@ -6,6 +6,7 @@ import { RequestEnvelope, ResponseEnvelope } from './envelope';
 import { CONTRACT, MODULE_ID } from './module-id';
 import { JsonLoggerService, setLogCallId } from './log.service';
 import { LegoError, UsageError } from './errors';
+import { validateInput, validateOutput } from './wire';
 
 /**
  * THE BOUNDARY between the NestJS container and the lego contract.
@@ -92,7 +93,30 @@ async function main(): Promise<void> {
       return;
     }
 
+    // Type safety at the boundary: the same JSON Schema the app validates against,
+    // checked here so a wrong shape fails with a report instead of a TypeError.
+    const problems = validateInput(op, payload);
+    if (problems.length > 0) {
+      log.warn({ msg: 'input failed schema validation', problems: problems.slice(0, 5) }, 'main');
+      emit(errorEnvelope(callId, new UsageError('BAD_INPUT',
+        `input does not satisfy schemas/${op}.input.json`,
+        { problems: problems.slice(0, 10) })), 2);
+      return;
+    }
+
     const output = await service.run(payload);
+
+    // Self-check before replying: an off-schema output is a bug in this module.
+    const outputProblems = validateOutput(op, output);
+    if (outputProblems.length > 0) {
+      log.error({ msg: 'output does not satisfy its own schema',
+                  problems: outputProblems.slice(0, 5) }, 'main');
+      emit(errorEnvelope(callId, new LegoError('INTERNAL',
+        `output does not satisfy schemas/${op}.output.json`,
+        { details: { problems: outputProblems.slice(0, 10) } })), 1);
+      return;
+    }
+
     emit({ contract: CONTRACT, callId, status: 'ok', output }, 0);
   } catch (err) {
     if (err instanceof UsageError) {

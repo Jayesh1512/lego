@@ -16,6 +16,7 @@ from adapters import SystemClock
 from errors import LegoError, UsageError
 from log import Logger
 from service import TaskService
+from wire import RunInput, validate_input, validate_output
 
 MODULE_ID = "{{ID}}"
 CONTRACT = "1.0"
@@ -83,12 +84,24 @@ def main() -> int:
         log.warn("input was not an object")
         return emit(error_envelope(call_id, err), 2)
 
+    # Type safety at the boundary: the same JSON Schema the app validates against,
+    # checked here so a wrong shape fails with a report instead of a KeyError.
+    problems = validate_input(op, payload)
+    if problems:
+        err = UsageError("BAD_INPUT",
+                         f"input does not satisfy schemas/{op}.input.json",
+                         details={"problems": problems[:10]})
+        log.warn("input failed schema validation", problems=problems[:5])
+        return emit(error_envelope(call_id, err), 2)
+
     # Construct the adapters at the edge and inject them. This is the only place
     # that decides which concrete implementation the domain gets.
     service = TaskService(clock=SystemClock(), log=log)
 
+    typed: RunInput = payload  # type: ignore[assignment]
+
     try:
-        output = service.run(payload)
+        output = service.run(typed)
     except UsageError as err:
         log.warn("usage error", code=err.code, message=err.message)
         return emit(error_envelope(call_id, err), 2)
@@ -102,6 +115,15 @@ def main() -> int:
         log.error("unhandled exception", error_type=type(err).__name__, message=str(err))
         return emit(error_envelope(call_id, LegoError(
             "INTERNAL", str(err), retryable=False)), 1)
+
+    # Self-check before replying: a module that returns off-schema output is broken,
+    # and it is better to say so than to hand the app a valid-looking envelope.
+    problems = validate_output(op, output)
+    if problems:
+        log.error("output does not satisfy its own schema", problems=problems[:5])
+        return emit(error_envelope(call_id, LegoError(
+            "INTERNAL", f"output does not satisfy schemas/{op}.output.json",
+            retryable=False, details={"problems": problems[:10]})), 1)
 
     return emit({
         "contract": CONTRACT,

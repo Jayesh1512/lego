@@ -11,6 +11,7 @@ const { SystemClock } = require('./adapters');
 const { LegoError, UsageError } = require('./errors');
 const { Logger } = require('./log');
 const { TaskService } = require('./service');
+const { validateInput, validateOutput } = require('./wire');
 
 const MODULE_ID = '{{ID}}';
 const CONTRACT = '1.0';
@@ -76,11 +77,32 @@ async function main() {
     return emit(errorEnvelope(callId, err), 2);
   }
 
+  // Type safety at the boundary: the same JSON Schema the app validates against,
+  // checked here so a wrong shape fails with a report instead of an undefined.
+  const problems = validateInput(op, payload);
+  if (problems.length > 0) {
+    const err = new UsageError('BAD_INPUT',
+      `input does not satisfy schemas/${op}.input.json`, { problems: problems.slice(0, 10) });
+    log.warn('input failed schema validation', { problems: problems.slice(0, 5) });
+    return emit(errorEnvelope(callId, err), 2);
+  }
+
   // Construct the adapters at the edge and inject them.
   const service = new TaskService({ clock: new SystemClock(), log });
 
   try {
     const output = await service.run(payload);
+
+    // Self-check before replying: an off-schema output is a bug in this module.
+    const outputProblems = validateOutput(op, output);
+    if (outputProblems.length > 0) {
+      log.error('output does not satisfy its own schema',
+                { problems: outputProblems.slice(0, 5) });
+      return emit(errorEnvelope(callId, new LegoError('INTERNAL',
+        `output does not satisfy schemas/${op}.output.json`,
+        { details: { problems: outputProblems.slice(0, 10) } })), 1);
+    }
+
     return emit({ contract: CONTRACT, callId, status: 'ok', output }, 0);
   } catch (err) {
     if (err instanceof UsageError) {

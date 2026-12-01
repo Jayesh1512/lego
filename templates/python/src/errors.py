@@ -31,5 +31,5 @@ class LegoError(Exception):
 class UsageError(LegoError):
     """The caller broke the contract. Exits 2, not 1."""
 
-    def __init__(self, code: str, message: str):
-        super().__init__(code, message, retryable=False)
+    def __init__(self, code: str, message: str, details: dict | None = None):
+        super().__init__(code, message, retryable=False, details=details)

@@ -39,8 +39,8 @@ export class LegoError extends Error {
 
 /** The caller broke the contract. Exits 2, not 1. */
 export class UsageError extends LegoError {
-  constructor(code: string, message: string) {
-    super(code, message, { retryable: false });
+  constructor(code: string, message: string, details?: Record<string, unknown>) {
+    super(code, message, { retryable: false, details });
     this.name = 'UsageError';
   }
 }

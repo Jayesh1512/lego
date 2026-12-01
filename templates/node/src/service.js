@@ -16,11 +16,16 @@ class TaskService {
     this.log = log;
   }
 
-  /** The 'run' op. Return the `output` object, or throw a LegoError. */
+  /**
+   * The 'run' op. Return the `output` object, or throw a LegoError.
+   * @param {import('./wire').RunInput} payload
+   * @returns {Promise<import('./wire').RunOutput>}
+   */
   async run(payload) {
     this.log.info('run started', { at: this.clock.nowIso() });
 
     // ---- do the work here -------------------------------------------------
+    /** @type {import('./wire').RunOutput} */
     const output = { ok: true };
     // -----------------------------------------------------------------------
 

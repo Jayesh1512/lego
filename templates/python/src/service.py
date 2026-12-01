@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from errors import LegoError
 from ports import ClockPort
+from wire import RunInput, RunOutput
 
 
 class TaskService:
@@ -17,12 +18,12 @@ class TaskService:
         self._clock = clock
         self._log = log
 
-    def run(self, payload: dict) -> dict:
+    def run(self, payload: RunInput) -> RunOutput:
         """The 'run' op. Return the `output` object, or raise LegoError."""
         self._log.info("run started", at=self._clock.now_iso())
 
         # ---- do the work here ---------------------------------------------
-        output = {"ok": True}
+        output: RunOutput = {"ok": True}
         # -------------------------------------------------------------------
 
         self._log.info("run finished")

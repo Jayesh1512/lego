@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 55-test suite; half of it is
+tests/      proves the proof      (start with the 63-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -194,7 +194,45 @@ non-JSON chatter and that must not fail an otherwise conforming module.
 
 ---
 
-## 4. Rules for checks (the validator)
+## 4. Rules for type safety
+
+The schemas are the only description of a module's data. Never hand-write a shape that
+could disagree with them. Full detail: `spec/CONVENTIONS.md` §9.
+
+1. **Do not hand-write dict shapes, interfaces or typedefs for input or output.** They
+   are generated into `src/wire.<ext>` from `schemas/` by `tools/lego_types.py`. A
+   hand-written twin is a shape that will drift, and drift is silent.
+
+2. **Never edit `src/wire.<ext>`.** It is marked GENERATED. Change the schema, then
+   regenerate. The validator fails a module whose generated types are stale.
+
+3. **Regenerate in the same commit as the schema change.** A stale wire file types
+   fields that no longer exist — worse than having no types at all.
+
+4. **Validate at the boundary, and only there.** `validate_input` runs once in `main`
+   before the service is called. Do not sprinkle validation through the service: the
+   boundary is the one place that knows the schema and the one place that fails with a
+   report.
+
+5. **Bad input is the caller's mistake** (`BAD_INPUT`, exit 2, `details.problems`).
+   **Off-schema output is ours** (`INTERNAL`, exit 1). Never return a valid-looking
+   envelope over output that failed its own schema — say it failed.
+
+6. **Type the service, not just the dicts.** `run(self, payload: RunInput) -> RunOutput`
+   in Python, `async run(payload: RunInput): Promise<RunOutput>` in TypeScript, JSDoc
+   `@param {import('./wire').RunInput}` in JS. That is what makes the editor useful.
+
+7. **When a constraint cannot be expressed, say so.** The generator reports unsupported
+   schema keywords on stderr and types them loosely. If you add a schema keyword, check
+   that the generator supports it and add it to the supported list — do not let it be
+   silently ignored.
+
+8. **Do not change the wire filename.** `src/wire.<ext>` avoids shadowing the standard
+   library's `types` module, because `src/` is `sys.path[0]` when a module runs.
+
+---
+
+## 5. Rules for checks (the validator)
 
 **Check names are an API.** Tests assert exact strings; humans read them in CI logs.
 Renaming a check is a breaking change — add a new one, deprecate the old deliberately.
@@ -230,7 +268,7 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 5. Rules for templates and examples
+## 6. Rules for templates and examples
 
 1. **A template must scaffold and conform with zero edits.** `lego_new.py` verifies
    its own output. If you change a template, run the suite.
@@ -253,7 +291,7 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 6. Rules for tests and fixtures
+## 7. Rules for tests and fixtures
 
 1. **stdlib `unittest`, offline, fast.** The suite must finish in seconds.
 
@@ -274,11 +312,11 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 7. Rules for spec changes
+## 8. Rules for spec changes
 
 0. **`spec/CONVENTIONS.md` is as normative as `CONTRACT.md`.** Folder layout, file
    naming, test shape, version bumps and package pinning all live there. Changing a
-   convention means changing its enforcement and its row in §10 of that document.
+   convention means changing its enforcement and its row in §11 of that document.
 
 1. **Spec and enforcement move in the same commit.** A rule in `spec/` that
    `lego_conform.py` does not check will rot; a check with no spec line is a rule
@@ -300,16 +338,16 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ---
 
-## 8. Working agreement for two agents
+## 9. Working agreement for two agents
 
 Follow this and neither of you will spend a turn untangling the other's diff.
 
-### 8.1 Announce your file set before editing
+### 9.1 Announce your file set before editing
 
 State the files you intend to touch. If another agent is in a file you need, stop
 and coordinate — do not both edit it and hope.
 
-### 8.2 Ownership: single-writer files
+### 9.2 Ownership: single-writer files
 
 Some files are shared and conflicts there are expensive. One writer at a time:
 
@@ -323,7 +361,7 @@ Some files are shared and conflicts there are expensive. One writer at a time:
 Everything else has natural boundaries: one directory per fixture, one directory per
 template, one file per module. **Prefer adding a new file to editing a shared one.**
 
-### 8.3 Hotspot protocol
+### 9.3 Hotspot protocol
 
 If you must edit a single-writer file:
 
@@ -333,7 +371,7 @@ If you must edit a single-writer file:
    commit message and in your handoff: `hotspot: tools/lego_conform.py — added
    streaming probe; check numbering shifted`.
 
-### 8.4 Diffs
+### 9.4 Diffs
 
 1. **Never reformat, reorder, or "tidy" code you were not asked to change.** It
    destroys mergeability for no benefit.
@@ -343,7 +381,7 @@ If you must edit a single-writer file:
 4. **Do not revert another agent's work to make yours pass.** If their change breaks
    yours, say so.
 
-### 8.5 Division that works well here
+### 9.5 Division that works well here
 
 The repo decomposes cleanly along these lines:
 
@@ -353,7 +391,7 @@ The repo decomposes cleanly along these lines:
 Two agents can run these in parallel almost without touching each other, *if* the
 contract agent lands its rule in both `spec/` and `lego_conform.py` in one commit.
 
-### 8.6 Handoff
+### 9.6 Handoff
 
 When you finish, state in plain terms:
 
@@ -365,7 +403,7 @@ Never claim verification you did not run.
 
 ---
 
-## 9. Definition of done
+## 10. Definition of done
 
 Run these before declaring anything finished. All must pass.
 
@@ -399,7 +437,7 @@ Task-specific additions:
 
 ---
 
-## 10. Forbidden
+## 11. Forbidden
 
 - Adding a dependency to `tools/`.
 - **Any dependency that is not an exact version.** No `^`, `~`, `>=`, `*`, `latest`,
@@ -420,7 +458,7 @@ Task-specific additions:
 
 ---
 
-## 11. Where things go
+## 12. Where things go
 
 | You are adding | It goes |
 |---|---|
@@ -434,7 +472,7 @@ Task-specific additions:
 
 ---
 
-## 12. Non-goals
+## 13. Non-goals
 
 Do not build these unless the human asks. They were deferred deliberately, because
 they must be written *against* a proven contract:

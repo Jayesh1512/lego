@@ -558,6 +558,26 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
     rep.add("layout: schema filenames follow <op>.<direction>.json",
             not layout_problems, "; ".join(layout_problems))
 
+    # --- generated types (spec/CONVENTIONS.md section 9) -------------------
+    # If a module ships a generated typed surface, it must match its schemas. A
+    # stale wire file is worse than none: it types fields that no longer exist.
+    wire_lang = None
+    for lang, name in (("python", "wire.py"), ("ts", "wire.ts"), ("js", "wire.js")):
+        if os.path.isfile(os.path.join(module_dir, "src", name)):
+            wire_lang = lang
+            break
+    if wire_lang:
+        types_tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lego_types.py")
+        try:
+            proc = subprocess.run(
+                [sys.executable, types_tool, module_dir, "--lang", wire_lang, "--check"],
+                capture_output=True, text=True, timeout=60)
+            rep.add("types: generated types match the schemas", proc.returncode == 0,
+                    (proc.stderr or proc.stdout).strip()[:400])
+        except (OSError, subprocess.SubprocessError) as e:
+            rep.add("types: generated types match the schemas", False,
+                    f"could not run lego_types.py: {e}")
+
     # --- package management (spec/CONVENTIONS.md section 5) ----------------
     # Only applies to modules that ship a package.json. A Python module has none,
     # and must not be failed for it.

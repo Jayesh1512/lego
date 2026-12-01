@@ -85,6 +85,19 @@ def main() -> int:
     main_file = {"python": "src/main.py", "node": "src/main.js", "nest": "src/main.ts"}[args.lang]
     os.chmod(os.path.join(dest, main_file), 0o755)
 
+    # Generate the typed surface from the schemas that were just copied. Doing it
+    # here (rather than trusting the template's copy) means a module is typed even
+    # if the template is edited and only partly regenerated.
+    types_lang = {"nest": "ts", "node": "js", "python": "python"}[args.lang]
+    types_tool = os.path.join(ROOT, "tools", "lego_types.py")
+    proc = subprocess.run([sys.executable, types_tool, dest, "--lang", types_lang],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(proc.stderr[-1500:], file=sys.stderr)
+        print("lego_new: could not generate src/wire.*; the module is untyped",
+              file=sys.stderr)
+        return 1
+
     print(f"lego_new: created {args.id} at {dest} ({args.lang})")
 
     # A compiled module cannot be checked until it is built. Say so plainly

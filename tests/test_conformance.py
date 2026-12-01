@@ -140,6 +140,7 @@ class Documentation(unittest.TestCase):
     def test_agents_md_has_the_sections_agents_need(self):
         text = self._text("AGENTS.md")
         for required in ("Contract invariants", "Rules for logging",
+                         "Rules for type safety",
                          "Definition of done", "Working agreement", "Forbidden",
                          "Where things go"):
             self.assertIn(required, text, f"AGENTS.md lost its {required!r} section")
