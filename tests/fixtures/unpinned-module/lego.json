@@ -1,0 +1,22 @@
+{
+  "manifestVersion": "1",
+  "id": "lego.unpinned",
+  "version": "1.0.0",
+  "contract": "1.0",
+  "title": "Unpinned",
+  "description": "Conforms on the wire, but declares a caret range instead of an exact version. Fails only the pinning rule.",
+  "kind": "other",
+  "command": ["node", "src/main.js"],
+  "ops": {
+    "run": {
+      "inputSchema": "./schemas/run.input.json",
+      "outputSchema": "./schemas/run.output.json",
+      "exampleInput": {}
+    }
+  },
+  "kindConsumes": [],
+  "kindProduces": [],
+  "effects": { "reads": [], "writes": [], "destructive": false },
+  "limits": { "timeoutMs": 10000 },
+  "license": "MIT"
+}

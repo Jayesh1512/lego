@@ -8,7 +8,7 @@
   "kind": "other",
   "command": ["node", "dist/main.js"],
   "build": {
-    "command": ["npm", "install"],
+    "command": ["npm", "ci"],
     "then": ["npm", "run", "build"],
     "produces": "dist/"
   },

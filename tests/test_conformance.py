@@ -160,7 +160,9 @@ class Documentation(unittest.TestCase):
         """A doc that claims the wrong number of tests is the first sign of rot."""
         import re
         loader = unittest.TestLoader()
-        actual = loader.loadTestsFromModule(sys.modules[__name__]).countTestCases()
+        start = os.path.dirname(os.path.abspath(__file__))
+        suite = loader.discover(start, pattern="test_*.py", top_level_dir=start)
+        actual = suite.countTestCases()
 
         # Match one unambiguous phrasing, present in both docs. A looser pattern
         # matched "python3 tests/..." as a claim of "3 tests".
@@ -250,7 +252,8 @@ class Scaffolder(unittest.TestCase):
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("npm install", proc.stdout)
+        self.assertIn("npm ci", proc.stdout,
+                      "the build hint must name the command that actually runs")
         self.assertNotIn("FAILED conformance", proc.stdout + proc.stderr)
 
     def test_nest_template_manifest_is_valid_shape(self):

@@ -26,6 +26,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 |---|---|
 | `spec/CONTRACT.md` | The wire protocol. Read this first. |
 | `spec/MANIFEST.md` | The `lego.json` manifest every module ships. |
+| `spec/CONVENTIONS.md` | Folders, filenames, test shape, versioning, and exact package pinning. Enforced, not advisory. |
 | `tools/lego_conform.py` | Conformance validator. Stdlib only. |
 | `tools/lego_new.py` | Scaffold a new module from a template. |
 | `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
@@ -272,6 +273,52 @@ because invocation is per-call by design. A 20-module pipeline pays 0.4 s on Bun
 0.8 s on Node in pure spawn overhead. It does not change what plugs into what — it
 changes your bill.
 
+## Conventions (enforced)
+
+`spec/CONVENTIONS.md` is normative and — unusually for a conventions document — mostly
+checked by machine. The short version:
+
+**Every module has the same shape:**
+
+```
+<name>-module/
+  lego.json            always this name, always at the root
+  schemas/run.input.json      <op>.<direction>.json
+  schemas/run.output.json
+  src/main.<ext>       interpreted modules
+  package.json / package-lock.json / .npmrc    Node and TS only
+  dist/                generated, never committed
+```
+
+**Naming:** directories `lowercase-with-hyphens`; examples and fixtures end in
+`-module`; templates are a bare language name (`nest`, `node`, `python`); Python files
+`snake_case.py`; TypeScript follows Nest's `<name>.<role>.ts`; JSON Schema is
+`<op>.<direction>.json`. No version numbers in filenames, no spaces, no uppercase
+outside top-level docs.
+
+**Tests, by what can go wrong:** tool code needs a passing case, a rejecting case, and
+a regression named for the bug. A validator check needs a fixture that fails *only*
+that check. A module needs conformance (from the validator, not hand-rolled) plus one
+test that it computes the right answer — composability is not correctness. A template
+is scaffolded and invoked. Docs are tested for accuracy, not prose.
+
+**Versions are four separate things:** the contract (`1.0`, major-only for wire
+breaks), `manifestVersion` (file format), the module's own semver (major when `output`
+breaks a consumer), and the repo's git tags. Full bump table in
+`spec/CONVENTIONS.md` §4.
+
+**Packages are pinned exactly. No ranges anywhere.**
+
+```json
+"@nestjs/core": "12.6.3"      correct
+"@nestjs/core": "^12.6.3"     rejected by the validator
+```
+
+Exact versions in `package.json`, `.npmrc` with `save-exact=true`, the lockfile
+committed, and `npm ci` in `build` — never `npm install`, which rewrites the lockfile
+instead of refusing when it disagrees. Python modules pin with `==`; `tools/` has no
+dependencies at all, by design.
+
 ## Wiring
 
 Modules declare the data kinds they `kindConsumes` and `kindProduces` — tokens like
@@ -294,7 +341,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 29-test suite with negative fixtures
+- 42-test suite with negative fixtures
 
 Deliberately not built yet:
 

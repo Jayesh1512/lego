@@ -222,6 +222,37 @@ def unsupported_keywords(schema, found: set | None = None) -> set:
 # Module invocation
 # --------------------------------------------------------------------------
 
+# spec/CONVENTIONS.md section 6. An exact version, optionally with a prerelease
+# or build suffix. A caret, tilde, range, wildcard, tag, URL or file/git spec is not.
+EXACT_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+LOCKFILE_NAMES = ("package-lock.json", "npm-shrinkwrap.json")
+REQUIRED_NPMRC = ("save-exact=true", "package-lock=true", "engine-strict=true")
+
+
+def is_exact_version(spec) -> bool:
+    return isinstance(spec, str) and bool(EXACT_VERSION_RE.match(spec.strip()))
+
+
+def read_npmrc(module_dir: str) -> dict:
+    """Parse .npmrc into a dict of effective settings, ignoring comments."""
+    settings: dict = {}
+    path = os.path.join(module_dir, ".npmrc")
+    if not os.path.isfile(path):
+        return settings
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or line.startswith(";"):
+                    continue
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    settings[key.strip().lower()] = value.strip().lower()
+    except OSError:
+        pass
+    return settings
+
+
 def synthesize(schema) -> object:
     """Derive a minimal instance that should satisfy `schema`.
 
@@ -511,6 +542,81 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
                 f"reads={effects['reads']!r} writes={effects['writes']!r}")
         rep.add("manifest: destructive is a boolean",
                 isinstance(effects["destructive"], bool), f"got {effects['destructive']!r}")
+
+    # --- file layout (spec/CONVENTIONS.md section 1.2) ---------------------
+    layout_problems = []
+    for op_name, spec in ops.items():
+        for direction, key in (("input", "inputSchema"), ("output", "outputSchema")):
+            rel = spec.get(key)
+            if not isinstance(rel, str):
+                continue
+            base = os.path.basename(rel)
+            expected = f"{op_name}.{direction}.json"
+            if base != expected:
+                layout_problems.append(
+                    f"op {op_name!r} {key} is {base!r}, expected {expected!r}")
+    rep.add("layout: schema filenames follow <op>.<direction>.json",
+            not layout_problems, "; ".join(layout_problems))
+
+    # --- package management (spec/CONVENTIONS.md section 5) ----------------
+    # Only applies to modules that ship a package.json. A Python module has none,
+    # and must not be failed for it.
+    pkg_path = os.path.join(module_dir, "package.json")
+    pkg: dict | None = None
+    if os.path.isfile(pkg_path):
+        try:
+            with open(pkg_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            pkg = loaded if isinstance(loaded, dict) else None
+            rep.add("package: package.json parses", pkg is not None,
+                    f"expected a JSON object, got {type(loaded).__name__}")
+        except json.JSONDecodeError as e:
+            rep.add("package: package.json parses", False, f"not valid JSON: {e}")
+
+    if pkg is not None:
+        floaters = []
+        for field in ("dependencies", "devDependencies",
+                      "optionalDependencies", "peerDependencies"):
+            for dep_name, dep_spec in (pkg.get(field) or {}).items():
+                if not is_exact_version(dep_spec):
+                    floaters.append(f"{dep_name}={dep_spec!r}")
+        rep.add("package: every dependency is pinned exactly", not floaters,
+                ("not an exact version: " + ", ".join(sorted(floaters)[:8]) +
+                 " — spec/CONVENTIONS.md section 5 forbids ranges, wildcards, "
+                 "tags and URLs") if floaters else "")
+
+        has_lock = [n for n in LOCKFILE_NAMES
+                    if os.path.isfile(os.path.join(module_dir, n))]
+        rep.add("package: lockfile is present", bool(has_lock),
+                f"none of {list(LOCKFILE_NAMES)} found; exact versions in "
+                f"package.json are not reproducible without a lockfile")
+
+        npmrc = read_npmrc(module_dir)
+        missing_npmrc = [s for s in REQUIRED_NPMRC
+                         if npmrc.get(s.split("=")[0]) != s.split("=")[1]]
+        rep.add("package: .npmrc sets save-exact=true", not missing_npmrc,
+                ("missing or wrong: " + ", ".join(missing_npmrc) +
+                 " — without these a future install reintroduces a range")
+                if missing_npmrc else "")
+
+    build_spec = manifest.get("build")
+    if isinstance(build_spec, dict):
+        build_cmd = build_spec.get("command") or []
+        joined = " ".join(build_cmd) if isinstance(build_cmd, list) else str(build_cmd)
+        uses_install = "install" in joined and "ci" not in joined
+        rep.add("package: build uses npm ci, not npm install", not uses_install,
+                f"build.command is {joined!r}; npm install rewrites the lockfile, "
+                f"npm ci refuses to run when it disagrees with package.json")
+        produces = build_spec.get("produces")
+        if isinstance(produces, str) and produces:
+            effects_writes = effects.get("writes") or []
+            glob = f"fs:{produces.rstrip('/')}/**"
+            rep.add("package: build output is declared in effects.writes",
+                    any(w == glob or w.startswith(f"fs:{produces.rstrip('/')}")
+                        for w in effects_writes
+                        if isinstance(w, str)),
+                    f"build produces {produces!r} but effects.writes is "
+                    f"{effects_writes!r}; expected {glob!r}")
 
     # --- executable behaviour
     if not cmd_ok or "run" not in ops:

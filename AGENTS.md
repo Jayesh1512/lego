@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 29-test suite; half of it is
+tests/      proves the proof      (start with the 42-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -27,8 +27,9 @@ Read, in this order, before your first edit:
 
 1. `spec/CONTRACT.md` — the wire protocol
 2. `spec/MANIFEST.md` — `lego.json`
-3. `tools/lego_conform.py` — the executable version of both
-4. `README.md` — the reasoning and the measured numbers
+3. `spec/CONVENTIONS.md` — folders, filenames, tests, versions, packages
+4. `tools/lego_conform.py` — the executable version of all three
+5. `README.md` — the reasoning and the measured numbers
 
 The single invariant everything descends from:
 
@@ -186,6 +187,10 @@ Renaming a check is a breaking change — add a new one, deprecate the old delib
 
 ## 6. Rules for spec changes
 
+0. **`spec/CONVENTIONS.md` is as normative as `CONTRACT.md`.** Folder layout, file
+   naming, test shape, version bumps and package pinning all live there. Changing a
+   convention means changing its enforcement and its row in §8 of that document.
+
 1. **Spec and enforcement move in the same commit.** A rule in `spec/` that
    `lego_conform.py` does not check will rot; a check with no spec line is a rule
    nobody agreed to. If you cannot do both, do neither.
@@ -276,8 +281,10 @@ Never claim verification you did not run.
 Run these before declaring anything finished. All must pass.
 
 ```bash
-# 1. the suite
-python3 tests/test_conformance.py
+# 1. the suite (all test files, not just one)
+python3 -m unittest discover -s tests -p 'test_*.py'
+#   equivalently, each file on its own:
+#   python3 tests/test_conformance.py && python3 tests/test_conventions.py
 
 # 2. every example conforms
 python3 tools/lego_conform.py examples/echo-module
@@ -306,6 +313,11 @@ Task-specific additions:
 ## 9. Forbidden
 
 - Adding a dependency to `tools/`.
+- **Any dependency that is not an exact version.** No `^`, `~`, `>=`, `*`, `latest`,
+  `workspace:`, `file:`, or git/URL specs — see `spec/CONVENTIONS.md` §5. Pinning is
+  enforced by the validator, not left to review.
+- `npm install` in a `build.command`. It is `npm ci` — `install` rewrites the
+  lockfile, `ci` refuses to run when it disagrees with `package.json`.
 - Adding a daemon, socket, or `serve` mode. Invocation is per-call; that is the
   design, and the measured cost is documented.
 - Making an app import a module. Ever.
