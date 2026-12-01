@@ -437,6 +437,49 @@ stable identifier instead of a record. Key names matching `password`, `token`,
 `secret`, `key`, `authorization`, `cookie` are redacted automatically by the provided
 logger; do not rely on that alone.
 
+### 8.7 Colour is presentation, not transport
+
+**A module never emits colour.** Not to stdout, not to stderr, not in a record.
+
+Colour is applied by whoever renders the log to a human, because that is the only
+layer that knows whether anything is looking:
+
+- The app aggregates stderr and parses it. Escape sequences are noise there, and an
+  escape written before the JSON object makes the line unparseable.
+- A record is data. Data carries no terminal styling, and a record captured today must
+  render the same in a file, a CI log, a web viewer, and a terminal.
+- The decision "is this a terminal" cannot be made correctly by a process whose stdout
+  is a pipe by definition — the contract spawns modules with pipes.
+
+So: the module writes plain JSON Lines; the presenter adds colour. This repository
+ships one: `tools/lego_log.py`.
+
+```bash
+my-module < request.json 2>&1 >/dev/null | python3 tools/lego_log.py
+python3 tools/lego_log.py --color=always records.jsonl
+python3 tools/lego_log.py --color=never  records.jsonl
+```
+
+The presenter honours, in order:
+
+1. `--color=always|never` — explicit wins.
+2. `FORCE_COLOR` set — colour on.
+3. `NO_COLOR` present (any value, including empty) — colour off.
+4. `TERM=dumb` — colour off.
+5. otherwise colour only when stdout is a TTY.
+
+The level palette, for anyone building another presenter:
+
+| Level | Label style | Message |
+|---|---|---|
+| `debug` | dim grey (`[2m`) | dim, recedes |
+| `info` | cyan (`[36m`) | default |
+| `warn` | yellow (`[33m`) | default |
+| `error` | bold red (`[1;31m`) | red (`[31m`) |
+
+A thrown, uncaught exception is a crash, not an `error` record — it gets whatever the
+runtime does with stderr, which is outside this contract.
+
 ### 8.6 NestJS
 
 Nest's default `Logger` writes to **stdout** and will corrupt the envelope. A NestJS
@@ -476,6 +519,8 @@ Which rule is checked by what. Anything absent from this table is enforced by re
 | contract major | `manifest: contract major is 1` |
 | log records are JSON Lines (§8) | `logging: stderr is structured JSON lines` (**warning** — runtimes emit their own chatter) |
 | stdout carries no logs (§8) | `runtime: stdout carries no log noise` |
+| no ANSI escapes from a module (§8.7) | `logging: stderr carries no ANSI escapes` (**warning**) |
+| presenter honours NO_COLOR / TTY | `LogPresenter` test class |
 | an error log is not an error envelope | review, plus the exit-code check |
 | test counts and doc paths | `Documentation` test class |
 | stdlib-only tools | review + `tools/` importing nothing |

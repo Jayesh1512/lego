@@ -785,6 +785,12 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
     else:
         rep.add("logging: stderr is structured JSON lines", True)
 
+    # --- colour is presentation, not transport (CONVENTIONS 8.7) -----------
+    rep.add("logging: stderr carries no ANSI escapes", "\x1b" not in stderr_text,
+            "ANSI escapes found on stderr — colour belongs in the presenter "
+            "(tools/lego_log.py), never in the record; spec/CONVENTIONS.md section 8.7",
+            warn=True)
+
     # --- stdout purity
     if result.get("parseError"):
         rep.add("runtime: stdout carries no log noise", False, result["parseError"])

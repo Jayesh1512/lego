@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 47-test suite; half of it is
+tests/      proves the proof      (start with the 55-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -167,8 +167,28 @@ The one rule that breaks the contract if you get it wrong:
 14. **Do not log whole inputs or outputs** by default. They are large, may contain
     PII, and the app already has them. Log counts, ids and durations.
 
+15. **Never emit colour from a module.** No ANSI escapes to stdout, to stderr, or
+    inside a record. That includes "just for local debugging" — it ships. Colour is
+    applied by the presenter, which is the only layer that knows whether a human is
+    looking. The repository ships one: pipe stderr through `tools/lego_log.py`.
+
+16. **When to use which level.** `debug`: detail you would only want while
+    investigating (cache hits, retry counts, parsed sizes). `info`: the normal story
+    of one call — started, fetched N rows, finished. `warn`: degraded but proceeding —
+    a page timed out and the run continued. `error`: a handled failure you are about
+    to report in the envelope. If you cannot say which of these a line is, it is
+    `debug`.
+
+17. **Level and colour are separate decisions.** The level is data and lives in the
+    record. The colour is styling and lives in the presenter's palette
+    (`spec/CONVENTIONS.md` §8.7: debug dim, info cyan, warn yellow, error bold red).
+    Never encode a level by colour alone — the record must be readable with colour
+    stripped.
+
 **Enforcement.** stdout purity is a hard fail in the validator (`runtime: stdout
-carries no log noise`). The shape of stderr records is checked as a warning
+carries no log noise`). Escape sequences on stderr are a warning (`logging: stderr
+carries no ANSI escapes`), for the same reason as the JSON-shape check: a runtime may
+colourise its own chatter and that must not fail an otherwise conforming module. The shape of stderr records is checked as a warning
 (`logging: stderr is structured JSON lines`), because runtimes emit their own
 non-JSON chatter and that must not fail an otherwise conforming module.
 

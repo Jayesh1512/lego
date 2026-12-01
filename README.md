@@ -29,6 +29,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `spec/CONVENTIONS.md` | Folders, filenames, test shape, versioning, and exact package pinning. Enforced, not advisory. |
 | `tools/lego_conform.py` | Conformance validator. Stdlib only. |
 | `tools/lego_new.py` | Scaffold a new module from a template. |
+| `tools/lego_log.py` | Render JSON Lines log records for a human, with colour. The only place colour exists. |
 | `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
 | `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
@@ -361,7 +362,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 47-test suite with negative fixtures
+- 55-test suite with negative fixtures
 
 Deliberately not built yet:
 

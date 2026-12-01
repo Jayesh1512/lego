@@ -310,5 +310,99 @@ class Logging(unittest.TestCase):
             self.assertIn(rule, text, f"AGENTS.md logging rules must mention {rule}")
 
 
+class LogPresenter(unittest.TestCase):
+    """tools/lego_log.py: colour is presentation, not transport (CONVENTIONS 8.7)."""
+
+    RECORDS = [
+        {"ts": "2026-12-01T09:14:02.113Z", "level": "debug", "msg": "cache hit",
+         "module": "acme.x", "callId": "c1"},
+        {"ts": "2026-12-01T09:14:02.200Z", "level": "info", "msg": "fetched rows",
+         "module": "acme.x", "callId": "c1", "count": 42},
+        {"ts": "2026-12-01T09:14:02.300Z", "level": "warn", "msg": "page 3 timed out",
+         "module": "acme.x", "callId": "c1"},
+        {"ts": "2026-12-01T09:14:02.400Z", "level": "error", "msg": "upstream returned 503",
+         "module": "acme.x", "callId": "c1", "retryable": True},
+    ]
+    TOOL = os.path.join(ROOT, "tools", "lego_log.py")
+
+    def _render(self, args, env=None, extra_lines=()):
+        payload = "\n".join(json.dumps(r) for r in self.RECORDS)
+        if extra_lines:
+            payload += "\n" + "\n".join(extra_lines)
+        base = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+        if env:
+            base.update(env)
+        return subprocess.run([sys.executable, self.TOOL] + args,
+                              input=payload, capture_output=True, text=True,
+                              env=base, timeout=30)
+
+    def test_plain_output_has_no_escapes(self):
+        proc = self._render(["--color=never"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("\x1b", proc.stdout)
+
+    def test_every_level_is_rendered_with_a_label(self):
+        proc = self._render(["--color=never"])
+        for label in ("DEBUG", "INFO", "WARN", "ERROR"):
+            self.assertIn(label, proc.stdout)
+        self.assertIn("fetched rows", proc.stdout)
+        self.assertIn("count=42", proc.stdout)
+
+    def test_always_emits_ansi(self):
+        proc = self._render(["--color=always"])
+        self.assertIn("\x1b[", proc.stdout)
+        self.assertIn("\x1b[1;31m", proc.stdout, "errors should be bold red")
+        self.assertIn("\x1b[33m", proc.stdout, "warnings should be yellow")
+
+    def test_no_color_env_wins_over_tty_detection(self):
+        proc = self._render(["--color=auto"], env={"NO_COLOR": ""})
+        self.assertNotIn("\x1b", proc.stdout, "NO_COLOR present (even empty) disables")
+
+    def test_term_dumb_disables_colour(self):
+        proc = self._render(["--color=auto"], env={"TERM": "dumb"})
+        self.assertNotIn("\x1b", proc.stdout)
+
+    def test_force_color_overrides(self):
+        proc = self._render(["--color=auto"], env={"FORCE_COLOR": "1"})
+        self.assertIn("\x1b[", proc.stdout)
+
+    def test_runtime_chatter_passes_through_unchanged(self):
+        proc = self._render(["--color=never"],
+                            extra_lines=("some runtime warning", "another line"))
+        self.assertIn("some runtime warning", proc.stdout)
+        self.assertIn("another line", proc.stdout)
+
+    def test_a_module_emitting_ansi_is_warned(self):
+        """The module must not colourize its own records; the presenter does."""
+        import tempfile, shutil
+        tmp = tempfile.mkdtemp(prefix="lego-ansi-")
+        try:
+            dest = os.path.join(tmp, "mod")
+            subprocess.run([sys.executable, os.path.join(ROOT, "tools", "lego_new.py"),
+                            dest, "--id", "t.ansi", "--title", "Ansi",
+                            "--lang", "python", "--no-check"],
+                           capture_output=True, text=True, timeout=60)
+            main_path = os.path.join(dest, "src/main.py")
+            with open(main_path) as f:
+                src = f.read()
+            esc = chr(27)
+            injected = "\n".join([
+                "from service import TaskService",
+                "import sys as _s",
+                f"_s.stderr.write('{esc}[31mcoloured{esc}[0m')",
+            ])
+            src = src.replace("from service import TaskService", injected)
+            with open(main_path, "w") as f:
+                f.write(src)
+
+            report = conform(dest)
+            self.assertTrue(report["conforms"],
+                            "ANSI on stderr is a warning, not a contract failure")
+            self.assertIn("logging: stderr carries no ANSI escapes",
+                          {c["check"] for c in report["warnings"]})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
