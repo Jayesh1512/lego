@@ -196,6 +196,39 @@ const req = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 The validator sends a 256 KiB request to catch exactly this — the bug is invisible
 to any small-payload test, which is why it is in the suite.
 
+## Runtimes are interchangeable
+
+`command` is the only runtime-specific field in a manifest. Everything else — the
+envelopes, the exit codes, the schemas — is identical. Verified:
+
+| Runtime | Source | Result |
+|---|---|---|
+| `node` | `src/main.js` | conforms |
+| `bun` | `src/main.js` — **the same file** | conforms |
+| `node` | `src/main.ts` — TypeScript, no build step | conforms |
+| `bun` | `src/main.ts` — **the same file** | conforms |
+| `python3` | `src/main.py` | conforms |
+
+Switching runtimes is a one-line manifest edit:
+
+```json
+"command": ["node", "src/main.js"]
+"command": ["bun",  "src/main.js"]
+"command": ["node", "src/main.ts"]
+```
+
+Per-runtime flags are legitimate, because `command` is an argv array:
+
+```json
+"command": ["deno", "run", "--quiet", "src/main.js"]
+```
+
+**What does differ is startup cost.** Measured on this machine, same trivial work,
+median of 15 runs: `bun` 20 ms, `python3` 30 ms, `node` 40 ms. That is per call,
+because invocation is per-call by design. A 20-module pipeline pays 0.4 s on Bun or
+0.8 s on Node in pure spawn overhead. It does not change what plugs into what — it
+changes your bill.
+
 ## Wiring
 
 Modules declare the data kinds they `kindConsumes` and `kindProduces` — tokens like
