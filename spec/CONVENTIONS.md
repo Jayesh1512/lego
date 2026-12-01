@@ -76,11 +76,17 @@ Every module, in every language, has the same shape:
    `dist/main.js` for a compiled one, produced by a declared `build`.
 2. **The manifest is always `lego.json`, lowercase, at the root.** No variants, no
    `module.json`, no `lego.config.json`.
-3. **Schema filenames are `<op>.<direction>.json`**, where direction is `input` or
+3. **`ops` is the module's capability surface.** Those keys are what the module can
+   *do*, and they are the only thing an app calls by name. Op names are lowercase
+   `snake_case` (`^[a-z][a-z0-9_]*$`), `run` is mandatory, and renaming an op is a
+   breaking change for every app that calls it — treat it as a major version event.
+   List them with `tools/lego_inspect.py <module-dir>`, never by reading JSON by hand.
+
+4. **Schema filenames are `<op>.<direction>.json`**, where direction is `input` or
    `output`. An op named `score` has `score.input.json` and `score.output.json`.
-4. **Generated output is never committed.** `dist/`, `node_modules/`, `__pycache__/`,
+5. **Generated output is never committed.** `dist/`, `node_modules/`, `__pycache__/`,
    `*.pyc`. If a build artefact is needed to run, it is produced by `build`.
-5. **A module does not read files above its own directory.** Everything it needs is
+6. **A module does not read files above its own directory.** Everything it needs is
    in `input`; everything it writes is declared in `effects`.
 
 ---
@@ -583,6 +589,7 @@ Which rule is checked by what. Anything absent from this table is enforced by re
 | presenter honours NO_COLOR / TTY | `LogPresenter` test class |
 | an error log is not an error envelope | review, plus the exit-code check |
 | generated types match schemas (§9) | `types: generated types match the schemas` |
+| op names are snake_case, `run` present (§1.2) | `manifest: op names are lowercase snake_case` |
 | test counts and doc paths | `Documentation` test class |
 | stdlib-only tools | review + `tools/` importing nothing |
 | no committed `dist/` | `.gitignore` + review |

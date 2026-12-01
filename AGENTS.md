@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 63-test suite; half of it is
+tests/      proves the proof      (start with the 72-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -75,7 +75,13 @@ change. Do not "improve" them in passing.
 9. **`nondeterministic: true` is a claim with a price.** Apps disable replay and
    caching for such modules. Never set it to excuse sloppiness.
 
-10. **The token vocabulary belongs to the app.** `kindConsumes`/`kindProduces` are
+10. **`ops` is the public surface, and op names are permanent.** The keys under `ops`
+    are what the module can *do* and the only thing an app calls by name. They are
+    lowercase `snake_case`, `run` is mandatory, and renaming one breaks every caller —
+    it is a major version event, exactly like renaming a module id. Discover them with
+    `tools/lego_inspect.py`, never by opening `lego.json` by eye.
+
+11. **The token vocabulary belongs to the app.** `kindConsumes`/`kindProduces` are
     lowercase snake_case nouns with no version suffix. This repo never defines a
     fixed vocabulary — only its shape.
 
@@ -422,7 +428,10 @@ python3 tools/lego_conform.py examples/textstats-module
 for m in tests/fixtures/*/; do python3 tools/lego_conform.py "$m" >/dev/null; \
   test $? -eq 1 || echo "SHOULD HAVE FAILED: $m"; done
 
-# 4. the scaffolder produces conforming modules in every language
+# 4. every manifest parses and the workspace is coherent
+python3 tools/lego_inspect.py . --brief
+
+# 5. the scaffolder produces conforming modules in every language
 python3 tools/lego_new.py /tmp/a --id t.py --title T --lang python
 python3 tools/lego_new.py /tmp/b --id t.node --title T --lang node
 python3 tools/lego_new.py /tmp/c --id t.nest --title T --build   # needs network

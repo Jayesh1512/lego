@@ -482,6 +482,11 @@ def conform(module_dir: str, skip_determinism: bool, use_examples: bool) -> Repo
     ops = manifest.get("ops") or {}
     rep.add("manifest: ops contains 'run'", "run" in ops, "every module must support op 'run'")
 
+    bad_ops = [name for name in ops if not isinstance(name, str) or not TOKEN_RE.match(name)]
+    rep.add("manifest: op names are lowercase snake_case", not bad_ops,
+            f"bad op names: {bad_ops}; ops are the module's public surface — an app "
+            f"calls them by name, so they are lowercase snake_case and permanent")
+
     schema_cache: dict[str, dict] = {}
     all_keywords: set = set()
     for op_name, spec in ops.items():

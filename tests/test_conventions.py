@@ -404,6 +404,121 @@ class LogPresenter(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class Inventory(unittest.TestCase):
+    """tools/lego_inspect.py: how you find out what a module can do."""
+
+    TOOL = os.path.join(ROOT, "tools", "lego_inspect.py")
+
+    def tearDown(self):
+        shutil.rmtree(getattr(self, "tmp", ""), ignore_errors=True)
+
+    def _run(self, args):
+        return subprocess.run([sys.executable, self.TOOL] + args,
+                              capture_output=True, text=True, timeout=180)
+
+    def test_describes_a_modules_capabilities(self):
+        proc = self._run([os.path.join(ROOT, "examples/textstats-module"), "--json"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entry = json.loads(proc.stdout)[0]
+        self.assertEqual(entry["id"], "acme.textstats")
+        ops = {c["op"] for c in entry["capabilities"]}
+        self.assertEqual(ops, {"run"})
+        run = entry["capabilities"][0]
+        self.assertIn("text", run["input_summary"])
+        self.assertIn("words", run["output_summary"])
+        self.assertEqual(entry["consumes"], ["text"])
+        self.assertEqual(entry["produces"], ["text_stats"])
+
+    def test_json_is_the_shape_a_composer_needs(self):
+        proc = self._run([os.path.join(ROOT, "examples"), "--json"])
+        entries = json.loads(proc.stdout)
+        self.assertEqual(len(entries), 3)
+        for entry in entries:
+            for key in ("id", "version", "contract", "capabilities",
+                        "consumes", "produces", "effects", "command"):
+                self.assertIn(key, entry, f"composer needs {key}")
+
+    def test_workspace_scan_finds_every_fixture(self):
+        proc = self._run([os.path.join(ROOT, "tests/fixtures"), "--json"])
+        ids = {e.get("id") for e in json.loads(proc.stdout)}
+        for expected in ("lego.unpinned", "lego.liar", "lego.crasher"):
+            self.assertIn(expected, ids)
+
+    def test_scan_skips_dependency_directories(self):
+        """node_modules and dist hold copies; listing them would be noise."""
+        proc = self._run([os.path.join(ROOT, "templates"), "--brief"])
+        self.assertNotIn("node_modules", proc.stdout)
+        self.assertNotIn("dist/lego.json", proc.stdout)
+
+    def test_an_invalid_module_is_reported_not_crashed(self):
+        self.tmp = tempfile.mkdtemp(prefix="lego-inv-")
+        bad = os.path.join(self.tmp, "bad")
+        os.makedirs(bad)
+        with open(os.path.join(bad, "lego.json"), "w") as f:
+            f.write("{not json")
+        proc = self._run([bad, "--json"])
+        self.assertEqual(proc.returncode, 0, "one bad module must not abort the listing")
+        entry = json.loads(proc.stdout)[0]
+        self.assertFalse(entry["ok"])
+        self.assertIn("error", entry)
+
+    def test_no_modules_found_exits_2(self):
+        self.tmp = tempfile.mkdtemp(prefix="lego-inv-")
+        proc = self._run([self.tmp])
+        self.assertEqual(proc.returncode, 2)
+
+    def test_inspect_does_not_execute_the_module(self):
+        """A pure read of lego.json. Only --check may run anything."""
+        self.tmp = tempfile.mkdtemp(prefix="lego-inv-")
+        dest = os.path.join(self.tmp, "side-effect")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "lego_new.py"),
+                        dest, "--id", "t.side", "--title", "T", "--lang", "python",
+                        "--no-check"], capture_output=True, timeout=60)
+
+        # The stub writes next to itself, i.e. src/EXECUTED.
+        marker = os.path.join(dest, "src", "EXECUTED")
+        with open(os.path.join(dest, "src/main.py"), "w") as f:
+            f.write("import pathlib, sys\n"
+                    "pathlib.Path(__file__).with_name('EXECUTED').write_text('yes')\n"
+                    "sys.stdin.read()\n")
+
+        self._run([dest])
+        self.assertFalse(os.path.exists(marker),
+                         "lego_inspect must not run a module without --check")
+
+        self._run([dest, "--check"])
+        self.assertTrue(os.path.exists(marker),
+                        "--check is the flag that runs conformance")
+
+    def test_unrendered_templates_are_labelled_not_listed_as_modules(self):
+        """A template has {{PLACEHOLDERS}}; it is not a module until scaffolded."""
+        proc = self._run([os.path.join(ROOT, "templates"), "--json"])
+        entries = json.loads(proc.stdout)
+        self.assertEqual(len(entries), 3)
+        for entry in entries:
+            self.assertTrue(entry.get("template"),
+                            f"{entry['id']} is not scaffolded and must be marked")
+        brief = self._run([os.path.join(ROOT, "templates"), "--brief"])
+        self.assertIn("(template)", brief.stdout)
+        self.assertNotIn("{{ID}}", brief.stdout)
+
+    def test_bad_op_name_is_rejected(self):
+        self.tmp = tempfile.mkdtemp(prefix="lego-inv-")
+        dest = os.path.join(self.tmp, "badop")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "lego_new.py"),
+                        dest, "--id", "t.badop", "--title", "T", "--lang", "python",
+                        "--no-check"], capture_output=True, timeout=60)
+        manifest_path = os.path.join(dest, "lego.json")
+        with open(manifest_path) as f:
+            manifest = json.load(f)
+        manifest["ops"]["RunIt"] = dict(manifest["ops"]["run"])
+        with open(manifest_path, "w") as f:
+            json.dump(manifest, f)
+
+        failed = failed_checks(conform(dest))
+        self.assertIn("manifest: op names are lowercase snake_case", failed)
+
+
 class TypeSafety(unittest.TestCase):
     """spec/CONVENTIONS.md section 9: schemas are the only description of the data."""
 

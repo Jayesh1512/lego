@@ -31,6 +31,7 @@ app  ──JSON on stdin──▶  module process  ──JSON on stdout──▶
 | `tools/lego_new.py` | Scaffold a new module from a template. |
 | `tools/lego_log.py` | Render JSON Lines log records for a human, with colour. The only place colour exists. |
 | `tools/lego_types.py` | Generate `src/wire.*` — static types plus a runtime validator — from the schemas. |
+| `tools/lego_inspect.py` | List what a module — or a whole workspace — can do. The discovery tool. |
 | `templates/nest/`, `templates/node/`, `templates/python/` | Starting points, correct by construction. `nest` is the default. |
 | `examples/` | Three working modules: echo and textstats (Python), uppercase (Node). textstats shows the async + streaming stdin pattern. |
 | `tests/` | Self-verifying suite, including deliberately broken fixtures. |
@@ -275,6 +276,55 @@ because invocation is per-call by design. A 20-module pipeline pays 0.4 s on Bun
 0.8 s on Node in pure spawn overhead. It does not change what plugs into what — it
 changes your bill.
 
+## What can this module do?
+
+Its `ops`. That map in `lego.json` *is* the module's functionality — everything else
+in the manifest is metadata around that surface. Do not read it by hand:
+
+```bash
+python3 tools/lego_inspect.py examples/textstats-module
+
+acme.textstats  1.0.0  (contract 1.0)  kind=extractor
+  Counts words, lines and characters in input.text.
+
+  CAPABILITIES  (the ops this module exposes)
+    run  [idempotent]
+      in   ./schemas/run.input.json  (text: string)
+      out  ./schemas/run.output.json  (chars: integer, lines: integer, words: integer)
+
+  WIRING
+    consumes  text
+    produces  text_stats
+
+  EFFECTS
+    reads        -
+    writes       -
+    destructive  no
+
+  RUNTIME
+    command        node src/main.js
+    timeout        10000 ms
+    deterministic  yes
+```
+
+Across a whole tree — every module found under the path, as a table:
+
+```bash
+python3 tools/lego_inspect.py . --brief
+
+MODULE          VERSION  KIND       OPS  CONSUMES  PRODUCES        EFFECTS
+lego.echo       1.0.0    other      run  -         -               -
+acme.textstats  1.0.0    extractor  run  text      text_stats      -
+lego.uppercase  1.0.0    extractor  run  text      text_uppercase  -
+```
+
+`--json` gives the shape a composer consumes — id, ops, tokens produced and consumed,
+effects — so it can decide what wires to what without loading any module's code.
+`--check` additionally runs conformance, which is the only flag that executes a module.
+
+Op names are lowercase `snake_case`, `run` is mandatory, and they are permanent: an app
+calls an op by name, so renaming one breaks every caller and is a major version event.
+
 ## Conventions (enforced)
 
 `spec/CONVENTIONS.md` is normative and — unusually for a conventions document — mostly
@@ -372,7 +422,7 @@ Built and verified:
 - Python, plain Node, and NestJS templates
 - scaffolder that verifies its own output
 - NestJS module template, scaffold-verified end to end
-- 63-test suite with negative fixtures
+- 72-test suite with negative fixtures
 
 Deliberately not built yet:
 
