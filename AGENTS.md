@@ -19,7 +19,7 @@ spec/       what is true          (normative documents)
 tools/      proves it             (validator + scaffolder)
 templates/  shows it working      (starting points, correct by construction)
 examples/   runs today            (modules that conform)
-tests/      proves the proof      (start with the 72-test suite; half of it is
+tests/      proves the proof      (start with the 73-test suite; half of it is
                                  modules that MUST fail)
 ```
 
@@ -191,12 +191,16 @@ The one rule that breaks the contract if you get it wrong:
     Never encode a level by colour alone — the record must be readable with colour
     stripped.
 
-**Enforcement.** stdout purity is a hard fail in the validator (`runtime: stdout
-carries no log noise`). Escape sequences on stderr are a warning (`logging: stderr
-carries no ANSI escapes`), for the same reason as the JSON-shape check: a runtime may
-colourise its own chatter and that must not fail an otherwise conforming module. The shape of stderr records is checked as a warning
-(`logging: stderr is structured JSON lines`), because runtimes emit their own
-non-JSON chatter and that must not fail an otherwise conforming module.
+**Enforcement.** Two hard failures and two warnings.
+
+- `runtime: stdout carries no log noise` — **fail**. A module that writes anything
+  but the envelope to stdout is broken.
+- `logging: stderr is structured JSON lines` — **warning**. Runtimes emit their own
+  non-JSON chatter, and that must not fail an otherwise conforming module.
+- `logging: stderr carries no ANSI escapes` — **warning**. A runtime may colourise its
+  own output; the module still must not add colour itself.
+
+A warning is a signal to look, not a pass to ignore.
 
 ---
 
@@ -377,7 +381,27 @@ If you must edit a single-writer file:
    commit message and in your handoff: `hotspot: tools/lego_conform.py — added
    streaming probe; check numbering shifted`.
 
-### 9.4 Diffs
+### 9.4 Commit messages go through a file, never a shell string
+
+A commit message written inline is a shell string, and backticks in it are command
+substitution, not punctuation. A message containing a code-quoted word silently
+commits without that word — it is executed and vanishes. This has already happened
+once in this repository, which is why the rule is here.
+
+Write the message to a file and use `-F`:
+
+```bash
+# wrong: the shell eats anything in backticks
+git commit -m "ops: a quoted word here is executed"
+
+# right
+git commit -F /tmp/msg.txt          # written with the write_file tool
+```
+
+The same applies to any prose passed through the shell: `$`, backticks and `!` are all
+interpreted. Prefer writing a file over quoting a string.
+
+### 9.5 Diffs
 
 1. **Never reformat, reorder, or "tidy" code you were not asked to change.** It
    destroys mergeability for no benefit.
@@ -387,7 +411,7 @@ If you must edit a single-writer file:
 4. **Do not revert another agent's work to make yours pass.** If their change breaks
    yours, say so.
 
-### 9.5 Division that works well here
+### 9.6 Division that works well here
 
 The repo decomposes cleanly along these lines:
 
@@ -397,7 +421,7 @@ The repo decomposes cleanly along these lines:
 Two agents can run these in parallel almost without touching each other, *if* the
 contract agent lands its rule in both `spec/` and `lego_conform.py` in one commit.
 
-### 9.6 Handoff
+### 9.7 Handoff
 
 When you finish, state in plain terms:
 

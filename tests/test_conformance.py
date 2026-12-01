@@ -179,6 +179,13 @@ class Documentation(unittest.TestCase):
                              f"A rules file that lies about the suite teaches agents "
                              f"to distrust it. Update the number.")
 
+    def test_agents_md_warns_about_shell_quoting_of_commit_messages(self):
+        """A backtick in an inline commit message is command substitution: it eats
+        the word. The rule exists because it happened; guard it from being deleted."""
+        text = self._text("AGENTS.md")
+        self.assertIn("git commit -F", text)
+        self.assertIn("backticks in it are command", text)
+
     def test_readme_points_agents_at_the_rules(self):
         self.assertIn("AGENTS.md", self._text("README.md"),
                       "README.md must tell a reader the rules file exists")
