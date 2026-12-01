@@ -251,7 +251,11 @@ the same exact version is used everywhere. No ranges. No variety.**
    manifest disagree, which is exactly the check you want. `install` would silently
    rewrite the lockfile.
 5. **`engines.node` is declared** so an incompatible runtime fails early, not at a
-   decorator error halfway through a run.
+   decorator error halfway through a run. **`engines` is a range on purpose and is
+   exempt from this section:** `">=20.0.0"` describes which runtimes are compatible,
+   not which artefact gets installed. Never pin `engines` to an exact version —
+   `"20.0.0"` would refuse to install on the maintainer's own Node 26. §5 pins
+   dependency specifiers, and nothing else.
 6. **No `git:` / `http:` / tarball dependencies.** They cannot be pinned by version.
 7. **No `workspace:` or `file:` ranges in a module.** A module is self-contained.
 8. **Lockfile diffs are reviewed like code.** An unexplained lockfile change is a
@@ -293,6 +297,11 @@ Rejected: `^1.2.3`, `~1.2.3`, `>=1.2.3`, `<2`, `1.x`, `1.2.*`, `*`, `latest`,
 
 A pre-release is exact. A tag is not, because a tag can move.
 
+This applies to **dependency specifiers only** — `dependencies`, `devDependencies`,
+`optionalDependencies`, `peerDependencies`, and Python `requirements.txt`. It does not
+apply to `engines`, which expresses runtime compatibility rather than a resolved
+artefact.
+
 ---
 
 ## 7. Changing these conventions
@@ -316,6 +325,7 @@ Which rule is checked by what. Anything absent from this table is enforced by re
 | exact package versions | `package: every dependency is pinned exactly` |
 | lockfile committed | `package: lockfile is present` |
 | `.npmrc` pins `save-exact` | `package: .npmrc sets save-exact=true` |
+| `engines` is a range, not pinned | review — pinning it breaks installs on any other Node |
 | build output declared in `effects.writes` | `package: build output is declared in effects.writes` |
 | no `npm install` in build | `package: build uses npm ci, not npm install` |
 | Node/TS has `package.json` | `package: package.json parses` |
